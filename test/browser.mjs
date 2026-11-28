@@ -1503,8 +1503,7 @@ async function check(cdp, base) {
             await setField("grain", "0.2, 1");
             await until("the cloth re-meshed", async () => (await gen()) > g0, 60000)
                 .catch(async (e) => { if (process.env.ATELIER_DEBUG_REMESH) console.log(`--- last ${Math.min(200, remeshLog.length)} remesh log lines (page and worker) ---
-${remeshLog.slice(-200).join("
-")}
+${remeshLog.slice(-200).join("\n")}
 --- end ---`); throw new Error(`${e.message}: status "${await evaluate(`document.getElementById("status-text").textContent`)}", sim ${await evaluate(`document.body.dataset.sim`)}, health "${await evaluate(`document.getElementById("health").textContent`)}", gen ${await gen()} vs ${g0}`); });
             const f2 = await frameNo();
             await until("frames after the edit", async () => (await frameNo()) >= f2 + 2, 60000);
@@ -1512,8 +1511,7 @@ ${remeshLog.slice(-200).join("
             await noStatusError();
             failIfErrors();
             ok("2D move: the cloth kept; grain edit: re-meshed, running");
-            if (process.env.ATELIER_STOP_AFTER_GRAIN) { console.log(`remesh log lines: ${remeshLog.length}`); if (process.env.ATELIER_DEBUG_REMESH) console.log(remeshLog.slice(-40).join("
-")); return; }
+            if (process.env.ATELIER_STOP_AFTER_GRAIN) { console.log(`remesh log lines: ${remeshLog.length}`); if (process.env.ATELIER_DEBUG_REMESH) console.log(remeshLog.slice(-40).join("\n")); return; }
 
             // a seam removed: the cloth is stale until Simulate rebuilds it
             await evaluate(`document.querySelector('#browser-seams li[data-kind=seam]').click()`);
