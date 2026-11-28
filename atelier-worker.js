@@ -709,8 +709,8 @@ function changed(seq) {
     refresh3d();
     refresh2d();
     if (!atelier.previewing) lastSaved = null;
-    dbg("remesh asked", `seq=${seq ?? null} live=${sim.live} port=${!!clothPort} previewing=${atelier.previewing} frame=${sim.status ? sim.status[0] : null} meshGen=${sim.meshGen}`);
-    if (sim.live && clothPort) clothPort.postMessage({ kind: "update", ...garmentNow() });
+    dbg("remesh asked", `cause=${changeCause} grains=${JSON.stringify(atelier.nodes().filter((n) => n.kind === "garment.pattern").map((n) => n.grain ?? null))} seq=${seq ?? null} live=${sim.live} port=${!!clothPort} previewing=${atelier.previewing} frame=${sim.status ? sim.status[0] : null} meshGen=${sim.meshGen}`);
+    if (sim.live && clothPort) clothPort.postMessage({ kind: "update", ...garmentNow(), seq: seq ?? null });
     else dbg("remesh dropped", `live=${sim.live} port=${!!clothPort}`);
     syncLooks();
     syncForm();
@@ -830,8 +830,13 @@ async function loadShippedForm(name) {
 
 // A transform/mirror request answers with the new outline path; the document is not changed.
 function answer(data, make) {
-    try { post({ kind: "path", reqId: data.reqId, path: make() }); }
-    catch (e) { post({ kind: "error", reqId: data.reqId, text: String(e && e.message ? e.message : e) }); }
+    let msg;
+    try { msg = { kind: "path", reqId: data.reqId, path: make() }; }
+    catch (e) { msg = { kind: "error", reqId: data.reqId, text: String(e && e.message ? e.message : e) }; }
+    // ATELIER_SLOW_TRANSFORM_MS (the browser check's stress, S4 §4): a Move answer held back, as a
+    // busy worker holds it, so a drag's commit comes after the edits made once it was let go
+    const slow = data.kind === "transform" ? globalThis.ATELIER_SLOW_TRANSFORM_MS : 0;
+    if (slow > 0) setTimeout(() => post(msg), slow); else post(msg);
 }
 
 // The messages that change the document; each answers with `doc` (see changed()).
@@ -839,12 +844,15 @@ const CHANGES = new Set(["ops", "preview", "endPreview", "undo", "redo", "open",
     "dart", "pleat", "dartPreview", "pleatPreview", "trim"]);
 
 self.onmessage = async ({ data }) => {
+    const t0 = performance.now();
+    if (globalThis.ATELIER_DEBUG_REMESH) setTimeout(() => { const ms = performance.now() - t0; if (ms > 100) dbg("worker message long", `kind=${data.kind} ms=${ms.toFixed(0)}`); }, 0);
     try {
         if (data.cadaclysm) return;      // forwarded input: receiveControls hears it
         if (data.kind === "clothPort") { if (clothEngine === "cpu") { clothPort = data.port; clothPort.onmessage = onCloth; if (fitmap) clothPort.postMessage({ kind: "map", map: fitmap }); } return; }
         if (data.kind === "canvas") {
             canvasRef = data.canvas;
             if (data.debugRemesh) globalThis.ATELIER_DEBUG_REMESH = true;
+            if (data.slowTransformMs > 0) globalThis.ATELIER_SLOW_TRANSFORM_MS = data.slowTransformMs;
             sim.film = !!data.film;
             try {
                 viewer = await createViewer(data.canvas);

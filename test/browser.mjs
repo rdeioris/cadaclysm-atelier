@@ -281,6 +281,8 @@ async function check(cdp, base) {
         await send("Page.enable");
         await send("Page.bringToFront");
         if (process.env.ATELIER_DEBUG_REMESH) await send("Page.addScriptToEvaluateOnNewDocument", { source: "globalThis.ATELIER_DEBUG_REMESH = true;" });
+        // ATELIER_SLOW_TRANSFORM_MS: the worker holds each Move answer back that long (the grain race, made sure)
+        if (Number(process.env.ATELIER_SLOW_TRANSFORM_MS) > 0) await send("Page.addScriptToEvaluateOnNewDocument", { source: `globalThis.ATELIER_SLOW_TRANSFORM_MS = ${Number(process.env.ATELIER_SLOW_TRANSFORM_MS)};` });
         await send("Emulation.setFocusEmulationEnabled", { enabled: true });
         await send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
         const downloads = mkdtempSync(join(tmpdir(), "atelier-dl-"));
@@ -1508,10 +1510,15 @@ ${remeshLog.slice(-200).join("\n")}
             const f2 = await frameNo();
             await until("frames after the edit", async () => (await frameNo()) >= f2 + 2, 60000);
             if (/Reset/.test(await health())) throw new Error(`the cloth went stale: ${await health()}`);
+            // the grain typed is the grain kept: the move let go before it is committed first, never
+            // over it (with ATELIER_SLOW_TRANSFORM_MS the held Move answers land before this reads)
+            if (Number(process.env.ATELIER_SLOW_TRANSFORM_MS) > 0) await sleep(3 * Number(process.env.ATELIER_SLOW_TRANSFORM_MS));
+            const grainKept = await evaluate(`${field("grain")}?.value ?? null`);
+            if (grainKept !== "0.2, 1") throw new Error(`the grain edit was not kept: the field reads ${JSON.stringify(grainKept)}`);
             await noStatusError();
             failIfErrors();
             ok("2D move: the cloth kept; grain edit: re-meshed, running");
-            if (process.env.ATELIER_STOP_AFTER_GRAIN) { console.log(`remesh log lines: ${remeshLog.length}`); if (process.env.ATELIER_DEBUG_REMESH) console.log(remeshLog.slice(-40).join("\n")); return; }
+            if (process.env.ATELIER_STOP_AFTER_GRAIN) { console.log(`remesh log lines: ${remeshLog.length}`); if (process.env.ATELIER_DEBUG_REMESH) console.log(remeshLog.slice(-120).join("\n")); return; }
 
             // a seam removed: the cloth is stale until Simulate rebuilds it
             await evaluate(`document.querySelector('#browser-seams li[data-kind=seam]').click()`);
@@ -2606,6 +2613,9 @@ ${remeshLog.slice(-200).join("\n")}
         const engineEnd = await evaluate(`document.getElementById("sim-engine").textContent`);
         console.log(`ok - atelier page: ${backend}; cloth ${engineEnd}; no console errors`);
     } catch (e) {
+        if (process.env.ATELIER_DEBUG_REMESH && !/re-meshed/.test(e.message)) console.log(`--- last ${Math.min(80, remeshLog.length)} remesh log lines at the failure ---
+${remeshLog.slice(-80).join("\n")}
+--- end ---`);
         if (process.env.ATELIER_SHOT) {
             const shot = await send("Page.captureScreenshot", { format: "png" }).catch(() => null);
             if (shot) writeFileSync(process.env.ATELIER_SHOT.replace(/(\.png)?$/i, "-failed.png"), Buffer.from(shot.data, "base64"));

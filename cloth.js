@@ -218,6 +218,10 @@ export class Drape {
             doc = this.open(text, [...(ops ?? []), ...fix]);
         }
         const change = garmentChange(this.nodes, doc.nodes);
+        if (globalThis.ATELIER_DEBUG_REMESH) {
+            const gr = (ns) => JSON.stringify(ns.filter((n) => n.kind === "garment.pattern").map((n) => n.grain ?? null));
+            console.log("[remesh]", performance.now().toFixed(0), "cloth.update", `kind=${change.kind} fix=${fix.length} ops=${ops ? ops.length : null} nodesGrain=${gr(this.nodes)} docGrain=${gr(doc.nodes)}`);
+        }
         if (change.kind === "stale") {
             this.f("garment_free")(doc.g); this.f("document_free")(doc.d);
             this.stale = change.why;

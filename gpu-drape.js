@@ -222,7 +222,7 @@ export class GpuDrapeHost {
         return this.drape;
     }
     postMessage(msg) {
-        if (msg.kind !== "pin" && msg.kind !== "drag") dbg("host in", msg.kind, `running=${this.running} applying=${!!this.applying} pending=${!!this.pending}`);
+        if (msg.kind !== "pin" && msg.kind !== "drag") dbg("host in", msg.kind, `seq=${msg.seq ?? "-"} running=${this.running} applying=${!!this.applying} pending=${!!this.pending}`);
         // one message at a time, in order, as a port delivers them (a pin awaits a readback)
         this.inbox = this.inbox.then(() => this.onPort(msg));
         return this.inbox;
@@ -291,9 +291,9 @@ export class GpuDrapeHost {
                     if (this.drape.gen !== gen) { dbg("applyPending: gen changed, return", `${gen} -> ${this.drape.gen} pending=${!!this.pending}`); return; }          // reset or rebuilt meanwhile
                     let shown = false;
                     if (this.pending) {
-                        const { text, ops } = this.pending;
+                        const { text, ops, seq } = this.pending;
                         this.pending = null;
-                        dbg("drape.update enter");
+                        dbg("drape.update enter", `seq=${seq ?? "-"}`);
                         const r = this.drape.update(text, ops);
                         dbg("drape.update exit", `remeshed=${!!r.remeshed} kind=${r.kind}`);
                         if (r.remeshed) { this.drape.show(this.colour, this.gia); shown = true; }
@@ -322,7 +322,9 @@ export class GpuDrapeHost {
             while (this.running && this.drape?.id) {
                 try {
                     if (this.due()) {
+                        const t0 = performance.now();
                         if (inflight) { const f = inflight; inflight = null; await this.finish(f); }
+                        dbg("loop: due, finish took", `${(performance.now() - t0).toFixed(0)} ms`);
                         await this.applyPending();
                     } else if (this.budget <= 0) {
                         // a film step's frames are all submitted: report the last, then stop
@@ -335,10 +337,15 @@ export class GpuDrapeHost {
                         this.budget -= f.n;                    // frames stepped: a held-back submit steps none
                         const prev = inflight;
                         inflight = f;
+                        const t0 = performance.now();
                         if (prev) await this.finish(prev);
+                        const ms = performance.now() - t0;
+                        if (ms > 150) dbg("loop: finish slow", `${ms.toFixed(0)} ms frame=${this.frames}`);
                     }
                 } catch (e) { inflight = null; this.running = false; this.state({ error: String(e?.message ?? e) }); }
+                const ty = performance.now();
                 await this.yieldTask();
+                if (performance.now() - ty > 150) dbg("loop: yield slow", `${(performance.now() - ty).toFixed(0)} ms`);
             }
             if (inflight) await this.finish(inflight).catch(() => {});
         } finally { this.looping = false; }
@@ -394,7 +401,7 @@ export class GpuDrapeHost {
                     break;
                 }
                 case "update":
-                    if (this.drape?.id) { this.pending = { text: data.text, ops: data.ops }; if (!this.running) await this.applyPending(); }
+                    if (this.drape?.id) { this.pending = { text: data.text, ops: data.ops, seq: data.seq }; if (!this.running) await this.applyPending(); }
                     break;
                 case "run": this.running = !!this.drape?.id; this.budget = data.frames > 0 ? data.frames : Infinity; this.state(); this.loop(); break;
                 case "pause": this.running = false; this.state(); break;
