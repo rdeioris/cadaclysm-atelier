@@ -134,6 +134,8 @@ async function createViewer(canvas) {
 }
 
 const post = (msg) => self.postMessage(msg);
+// ATELIER_DEBUG_REMESH: one console line per re-mesh hand-off event (the grain flake, S4 §4).
+const dbg = (...a) => { if (globalThis.ATELIER_DEBUG_REMESH) console.log("[remesh]", performance.now().toFixed(0), ...a); };
 // the user images (materials.js), each read from the document's meta once
 const readImage = imageReader((app) => atelier.meta(app));
 // the weave tiles, images and print atlases (looks.js); a print's image decoded draws the 2D again
@@ -327,8 +329,10 @@ function garmentNow() {
     return { text: lastSaved, ops: atelier.previewing ? atelier.open.ops ?? null : null };
 }
 
+let lastLoggedGen = -1;
 function simPost() {
     const r = sim.rate;
+    if (globalThis.ATELIER_DEBUG_REMESH && (sim.meshGen !== lastLoggedGen || !sim.live || sim.stale)) { lastLoggedGen = sim.meshGen; dbg("status sim", `meshGen=${sim.meshGen} live=${sim.live} building=${sim.building} stale=${sim.stale} frame=${sim.status ? sim.status[0] : null}`); }
     // a film's cloth stands still between steps but is shown as running, as in a live run
     const running = sim.running || (sim.film && sim.live && !sim.stale && !sim.building);
     post({
@@ -361,6 +365,7 @@ function showPins() {
 
 // A new mesh from the cloth worker (a build or a re-mesh): one showMesh per pattern.
 function onTopology(t) {
+    dbg("topology in", `gpu=${!!t.gpu} meshGen=${sim.meshGen} frame=${t.status ? t.status[0] : null}`);
     for (const m of sim.meshes) { if (!m.gpu) viewer.remove(m.item); items.items.delete(m.item); }
     sim.meshes = [];
     const nodes = atelier.nodes();
@@ -391,6 +396,7 @@ function onTopology(t) {
     sim.health = healthOf(t.status, t.phase);
     sim.stale = t.stale ?? null;
     sim.live = true; sim.building = false; sim.meshGen++;
+    dbg("meshGen bump", `now ${sim.meshGen}`);
     dragging = null;
     flatVisible(false);
     drawGizmo();
@@ -703,7 +709,9 @@ function changed(seq) {
     refresh3d();
     refresh2d();
     if (!atelier.previewing) lastSaved = null;
+    dbg("remesh asked", `seq=${seq ?? null} live=${sim.live} port=${!!clothPort} previewing=${atelier.previewing} frame=${sim.status ? sim.status[0] : null} meshGen=${sim.meshGen}`);
     if (sim.live && clothPort) clothPort.postMessage({ kind: "update", ...garmentNow() });
+    else dbg("remesh dropped", `live=${sim.live} port=${!!clothPort}`);
     syncLooks();
     syncForm();
 }
@@ -836,6 +844,7 @@ self.onmessage = async ({ data }) => {
         if (data.kind === "clothPort") { if (clothEngine === "cpu") { clothPort = data.port; clothPort.onmessage = onCloth; if (fitmap) clothPort.postMessage({ kind: "map", map: fitmap }); } return; }
         if (data.kind === "canvas") {
             canvasRef = data.canvas;
+            if (data.debugRemesh) globalThis.ATELIER_DEBUG_REMESH = true;
             sim.film = !!data.film;
             try {
                 viewer = await createViewer(data.canvas);

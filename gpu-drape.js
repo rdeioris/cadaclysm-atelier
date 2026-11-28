@@ -187,6 +187,8 @@ export class GpuDrape extends Drape {
     }
 }
 
+// ATELIER_DEBUG_REMESH: one console line per re-mesh hand-off event (the grain flake, S4 §4).
+const dbg = (...a) => { if (globalThis.ATELIER_DEBUG_REMESH) console.log("[remesh]", performance.now().toFixed(0), ...a); };
 export class GpuDrapeHost {
     // `viewer` the View, `k` the kernel module it was loaded with.
     constructor(viewer, k) {
@@ -220,6 +222,7 @@ export class GpuDrapeHost {
         return this.drape;
     }
     postMessage(msg) {
+        if (msg.kind !== "pin" && msg.kind !== "drag") dbg("host in", msg.kind, `running=${this.running} applying=${!!this.applying} pending=${!!this.pending}`);
         // one message at a time, in order, as a port delivers them (a pin awaits a readback)
         this.inbox = this.inbox.then(() => this.onPort(msg));
         return this.inbox;
@@ -282,21 +285,26 @@ export class GpuDrapeHost {
             try {
                 while (this.due() && this.drape?.id) {
                     const gen = this.drape.gen;
+                    dbg("applyPending: readback start", `pending=${!!this.pending} reshow=${this.reshow} gen=${gen}`);
                     await this.viewer.clothPositions(this.drape.id);
-                    if (this.drape.gen !== gen) return;          // reset or rebuilt meanwhile
+                    dbg("applyPending: readback done");
+                    if (this.drape.gen !== gen) { dbg("applyPending: gen changed, return", `${gen} -> ${this.drape.gen} pending=${!!this.pending}`); return; }          // reset or rebuilt meanwhile
                     let shown = false;
                     if (this.pending) {
                         const { text, ops } = this.pending;
                         this.pending = null;
+                        dbg("drape.update enter");
                         const r = this.drape.update(text, ops);
+                        dbg("drape.update exit", `remeshed=${!!r.remeshed} kind=${r.kind}`);
                         if (r.remeshed) { this.drape.show(this.colour, this.gia); shown = true; }
                         else if (r.kind === "stale") this.state();
                     }
                     this.reshow = false;
                     if (!shown && this.drape.shownGia !== this.gia) { this.drape.show(this.colour, this.gia); shown = true; }
-                    if (shown) { this.health = null; this.topology(); }
+                    if (shown) { dbg("applyPending: topology out"); this.health = null; this.topology(); }
                 }
-            } finally { this.applying = null; }
+            } catch (e) { dbg("applyPending threw", String(e?.message ?? e)); throw e; }
+            finally { this.applying = null; dbg("applyPending: done", `pending=${!!this.pending}`); }
         })());
     }
 

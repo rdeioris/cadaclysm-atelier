@@ -805,7 +805,7 @@ const dprNow = () => devicePixelRatio || 1;
     cv.width = Math.max(1, Math.round(cv.clientWidth * dprNow()));
     cv.height = Math.max(1, Math.round(cv.clientHeight * dprNow()));
     const off = cv.transferControlToOffscreen();
-    post({ kind: "canvas", canvas: off, cpuCloth, film: filmMode }, [off]);
+    post({ kind: "canvas", canvas: off, cpuCloth, film: filmMode, debugRemesh: !!globalThis.ATELIER_DEBUG_REMESH }, [off]);
 }
 // The two windows' rects from the strips over them (layout.js), sent to the worker's View.
 function postRects() {
@@ -1157,6 +1157,7 @@ function onSim(m) {
     h.title = h.textContent;
     $("fps").textContent = m.running && m.fps > 0 ? `${m.fps.toFixed(1)} fps · ${Math.round(m.ms)} ms/step` : m.live ? "paused" : "—";
     document.body.dataset.sim = m.running ? "running" : m.live ? "paused" : "off";
+    if (globalThis.ATELIER_DEBUG_REMESH && document.body.dataset.meshGen !== String(m.meshGen)) console.log("[remesh]", performance.now().toFixed(0), "page dataset.meshGen =", m.meshGen, "(was", document.body.dataset.meshGen + ")");
     document.body.dataset.meshGen = String(m.meshGen);
     film?.onSim(m, (text) => { $("fps").textContent = text; });
 }

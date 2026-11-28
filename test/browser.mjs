@@ -200,11 +200,14 @@ async function check(cdp, base) {
     const sessions = new Set([sessionId]);
     const workerSessions = new Map();     // worker url -> its CDP session (the stall below)
     const label = (s) => (s === sessionId ? "page" : "worker");
+    const remeshLog = [];                 // ATELIER_DEBUG_REMESH: the "[remesh]" console lines, page and worker
     cdp.on((m) => {
         if (!sessions.has(m.sessionId)) return;
         if (m.method === "Runtime.exceptionThrown") {
             const d = m.params.exceptionDetails;
             errors.push(`${label(m.sessionId)}: ${d.exception?.description ?? d.text}`);
+        } else if (process.env.ATELIER_DEBUG_REMESH && m.method === "Runtime.consoleAPICalled" && m.params.args?.[0]?.value === "[remesh]") {
+            remeshLog.push(`${label(m.sessionId)} ${m.params.args.slice(1).map((a) => a.value ?? a.description ?? "").join(" ")}`);
         } else if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") {
             errors.push(`${label(m.sessionId)} console.error: ${m.params.args.map((a) => a.value ?? a.description ?? "").join(" ")}`);
         } else if (m.method === "Log.entryAdded" && m.params.entry.level === "error") {
@@ -277,6 +280,7 @@ async function check(cdp, base) {
         await send("Log.enable");
         await send("Page.enable");
         await send("Page.bringToFront");
+        if (process.env.ATELIER_DEBUG_REMESH) await send("Page.addScriptToEvaluateOnNewDocument", { source: "globalThis.ATELIER_DEBUG_REMESH = true;" });
         await send("Emulation.setFocusEmulationEnabled", { enabled: true });
         await send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
         const downloads = mkdtempSync(join(tmpdir(), "atelier-dl-"));
@@ -1498,13 +1502,18 @@ async function check(cdp, base) {
             await evaluate(`document.querySelector('#tools2d [data-tool=edit]').click()`);
             await setField("grain", "0.2, 1");
             await until("the cloth re-meshed", async () => (await gen()) > g0, 60000)
-                .catch(async (e) => { throw new Error(`${e.message}: status "${await evaluate(`document.getElementById("status-text").textContent`)}", sim ${await evaluate(`document.body.dataset.sim`)}, health "${await evaluate(`document.getElementById("health").textContent`)}", gen ${await gen()} vs ${g0}`); });
+                .catch(async (e) => { if (process.env.ATELIER_DEBUG_REMESH) console.log(`--- last ${Math.min(200, remeshLog.length)} remesh log lines (page and worker) ---
+${remeshLog.slice(-200).join("
+")}
+--- end ---`); throw new Error(`${e.message}: status "${await evaluate(`document.getElementById("status-text").textContent`)}", sim ${await evaluate(`document.body.dataset.sim`)}, health "${await evaluate(`document.getElementById("health").textContent`)}", gen ${await gen()} vs ${g0}`); });
             const f2 = await frameNo();
             await until("frames after the edit", async () => (await frameNo()) >= f2 + 2, 60000);
             if (/Reset/.test(await health())) throw new Error(`the cloth went stale: ${await health()}`);
             await noStatusError();
             failIfErrors();
             ok("2D move: the cloth kept; grain edit: re-meshed, running");
+            if (process.env.ATELIER_STOP_AFTER_GRAIN) { console.log(`remesh log lines: ${remeshLog.length}`); if (process.env.ATELIER_DEBUG_REMESH) console.log(remeshLog.slice(-40).join("
+")); return; }
 
             // a seam removed: the cloth is stale until Simulate rebuilds it
             await evaluate(`document.querySelector('#browser-seams li[data-kind=seam]').click()`);
