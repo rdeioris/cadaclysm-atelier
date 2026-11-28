@@ -13,7 +13,7 @@ import { isCurvePoint } from "./view2d.js";
 import { seamColour } from "./sewing.js";
 import { groupOf, groupSelection, membersOf } from "./seamgroup.js";
 import { toolOfKey } from "./shortcuts.js";
-import { KeyHold } from "./keyhold.js";
+import { KeyHold, ToolQueue } from "./keyhold.js";
 import { arrangeSlots, avatarFormat, fabricColours, isSelected, survivingSelection } from "./arrange.js";
 import { fieldsFor, opsFor, validate, fieldText, TRANSFORM_KEYS, transformMatrix, unionBounds, selectedIds, nextNotch,
     sizeTable, gradeRows, gradeRuleAction, gradeCopyAction, gradeDistributeAction, gradeProportionalAction } from "./props.js";
@@ -86,7 +86,7 @@ function startClothWorker() {
 }
 const post = (msg, transfer) => worker.postMessage(msg, transfer ?? []);
 // A message that changes the document: it carries a `seq` the worker's `doc` echoes.
-const change = (kind, payload = {}) => { const s = ++seq; post({ kind, ...payload, seq: s }); return s; };
+const change = (kind, payload = {}) => { const s = ++seq; if (globalThis.ATELIER_DEBUG_REMESH) console.log("[remesh]", performance.now().toFixed(0), "page change", `seq=${s} kind=${kind} message=${payload.message ?? ""} commit=${payload.commit ?? ""} ops=${JSON.stringify(payload.ops ?? null)?.slice(0, 160)}`); post({ kind, ...payload, seq: s }); return s; };
 
 // transform / transformAll / mirror / pickRect: the worker answers `path {reqId}` or `error {reqId}`.
 // A payload's own `kind` (pickRect's points or pieces) travels as `what`: `kind` is the message's.
@@ -220,7 +220,16 @@ const parseField = (f, raw) => {
     return raw;
 };
 const TITLES = { pattern: "Pattern", seam: "Seam", group: "Seam group", fabric: "Fabric", avatar: "Avatar", notch: "Notch", internal: "Internal line on", tack: "Tack", trim: "Trim" };
+// A field edit goes in after the 2D gesture before it (afterTool); one whose selection has changed
+// meanwhile is not applied to the new one.
 function commitField(f, raw) {
+    const sel = selection ? JSON.stringify(selection) : null;
+    afterTool(() => {
+        if ((selection ? JSON.stringify(selection) : null) !== sel) { status(`${f.label}: the selection changed before it went in: set it again`, true); renderProps(); return; }
+        commitFieldNow(f, raw);
+    });
+}
+function commitFieldNow(f, raw) {
     if (!selection) return;
     // a user's STEP called like a form has no landmarks: choosing that form loads the real one
     if (selection.kind === "avatar" && f.key === "form" && raw === CUSTOM) { openBody(); return; }
@@ -637,6 +646,7 @@ function freshTool() {
     toolStale = false;
 }
 function setTool(name) {
+    if (globalThis.ATELIER_DEBUG_REMESH) console.log("[remesh]", performance.now().toFixed(0), "page setTool", `${toolName} -> ${name}`);
     toolName = name;
     // the worker draws the Move tool's box and handles round the selection while it is on
     post({ kind: "tool2d", name });
@@ -672,12 +682,12 @@ $("tools2d").querySelector("[data-toggle=grid]").addEventListener("click", (e) =
 
 // Tool results are handled strictly in the order the tool gave them: each waits for the last.
 // A failure is reported and the queue goes on: the next result (an endPreview, say) is never lost.
-let queue = Promise.resolve();
+const queue = new ToolQueue((e) => toolFailed(e));
 const toolFailed = (e) => status(`tool: ${e?.message ?? e}`, true);
 // A result may be a function: it is called in its turn, after the results before it are handled
 // (the Edit tool's point keys read the point selection a click just made).
 function apply(result) {
-    queue = queue.then(() => (typeof result === "function" ? result() : result)).then(handle).catch(toolFailed);
+    queue.push(async () => handle(await (typeof result === "function" ? result() : result)));
 }
 // End an open preview without committing it.
 function cancelPreview() {
@@ -737,7 +747,7 @@ function handle(r) {
     draw2d();
 }
 
-for (const b of document.querySelectorAll("[data-tool]")) b.addEventListener("click", () => setTool(b.dataset.tool));
+for (const b of document.querySelectorAll("[data-tool]")) b.addEventListener("click", () => afterTool(() => setTool(b.dataset.tool)));
 for (const b of document.querySelectorAll("[data-command]")) b.addEventListener("click", () => command(b.dataset.command));
 // Print image…: the image imported by the worker, then the Print tool places it on the next click (prints.js)
 $("print-image").addEventListener("click", () => pickFile(IMAGE_ACCEPT, async (f) => {
@@ -805,7 +815,7 @@ const dprNow = () => devicePixelRatio || 1;
     cv.width = Math.max(1, Math.round(cv.clientWidth * dprNow()));
     cv.height = Math.max(1, Math.round(cv.clientHeight * dprNow()));
     const off = cv.transferControlToOffscreen();
-    post({ kind: "canvas", canvas: off, cpuCloth, film: filmMode, debugRemesh: !!globalThis.ATELIER_DEBUG_REMESH }, [off]);
+    post({ kind: "canvas", canvas: off, cpuCloth, film: filmMode, debugRemesh: !!globalThis.ATELIER_DEBUG_REMESH, slowTransformMs: Number(globalThis.ATELIER_SLOW_TRANSFORM_MS) || 0 }, [off]);
 }
 // The two windows' rects from the strips over them (layout.js), sent to the worker's View.
 function postRects() {
@@ -973,6 +983,14 @@ const gesture2d = () => drag2d || ups2d > 0;
 // for later ones): Enter right after a click ends the line with that click's point in it.
 const keyHold = new KeyHold((e) => toolFailed(e));
 const afterUps = (fn) => keyHold.key(seq2d, fn);
+// A change from outside the 2D tool (a field edit, a tool switch): after the releases sent before
+// it are answered and the tool results they queued are handled. A drag let go just before is
+// committed first: its commit (the piece as it was when the drag began) cannot undo the change,
+// and a tool switch cannot drop the drag's preview with its commit still to come.
+const afterTool = (fn) => {
+    if (globalThis.ATELIER_DEBUG_REMESH) console.log("[remesh]", performance.now().toFixed(0), "page afterTool", `held=${keyHold.busy} pending=${queue.pending} tool=${toolName}`);
+    queue.after(keyHold, seq2d, fn);
+};
 const claims = new Map();                 // pointerId -> "2d" | "3d"
 const pending2d = new Map();              // seq -> {mods, xy} of a 2D event in flight (xy: its canvas point)
 let seq2d = 0, moveBusy = false, moveNext = null, down3d = null;
@@ -1008,7 +1026,7 @@ function flushMove() {
 function dragLost() {
     if (!drag2d) return;
     drag2d = false;
-    queue = queue.then(() => { cancelPreview(); overlay = null; freshTool(); draw2d(); }).catch(toolFailed);
+    queue.push(() => { cancelPreview(); overlay = null; freshTool(); draw2d(); });
 }
 listen(cv, (ev) => {
     if (ev.kind === "key") return;                      // the app's keys are the app's
@@ -1098,7 +1116,7 @@ listen(cv, (ev) => {
 // worker and back now, where M4a's tool heard them at once). Later events do not hold it up.
 const waits2d = [];
 // `fn` once the 2D events sent so far are answered and the tool results they queued are handled.
-function afterGesture(fn) { after2d().then(() => { queue = queue.then(fn).catch(toolFailed); }); }
+function afterGesture(fn) { after2d().then(() => { queue.push(fn); }); }
 function after2d() {
     const upto = seq2d;
     return new Promise((resolve) => { waits2d.push({ upto, resolve }); settle2d(); });
@@ -1133,6 +1151,7 @@ function at2dAnswer(m) {
     document.body.dataset.worldAt = xy ? xy.join(",") : "";   // the canvas point (device px) that world answers: the tests wait on it
     if (!tool) return;
     mods = { ...mods, snap: m.snap?.kind ?? null };
+    if (globalThis.ATELIER_DEBUG_REMESH && m.phase !== "move" && m.phase !== "hover") console.log("[remesh]", performance.now().toFixed(0), "page 2d answer", `${m.phase} seq=${m.seq} tool=${toolName} pending=${queue.pending}`);
     if (m.phase === "down") apply(tool.down(m.world, m.hit, mods));
     else if (m.phase === "up") apply(tool.up(m.world, m.hit, mods));
     else apply(tool.move(m.world, m.hit, mods));
@@ -1210,7 +1229,7 @@ document.addEventListener("keydown", (e) => {
         // the tool hears it first (a drag cancels), then back to edit
         afterUps(() => {
             if (tool) apply(tool.key("Escape"));
-            queue = queue.then(() => { if (toolName !== "edit") setTool("edit"); overlay = null; draw2d(); }).catch(toolFailed);
+            queue.push(() => { if (toolName !== "edit") setTool("edit"); overlay = null; draw2d(); });
         });
         return;
     }
@@ -1234,13 +1253,13 @@ document.addEventListener("keydown", (e) => {
         e.preventDefault();
         const k = e.key;
         afterUps(() => {
-            queue = queue.then(() => {
+            queue.push(() => {
                 // the Print tool's selected print is its own Delete (prints.js)
                 const points = (toolName === "edit" && (pointSel.length > 0 || ipointSel.length > 0)) || (toolName === "print" && !!toolKeep.print);
                 if (!points && removeSelected()) return;
                 const r = tool?.key(k);
                 if (typeof r === "function" || (r && Object.keys(r).length)) apply(r);
-            }).catch(toolFailed);
+            });
         });
         return;
     }
@@ -1248,7 +1267,7 @@ document.addEventListener("keydown", (e) => {
     const k = e.key;
     afterUps(() => {
         if (tool) { const r = tool.key(k); if (typeof r === "function" || (r && Object.keys(r).length)) apply(r); }
-        if (sc?.tool) setTool(sc.tool);
+        if (sc?.tool) queue.push(() => setTool(sc.tool));
     });
 });
 document.addEventListener("keyup", (e) => {
