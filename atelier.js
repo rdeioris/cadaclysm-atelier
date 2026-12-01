@@ -1287,8 +1287,10 @@ fileIn.addEventListener("change", async () => {
     if (!f || !then) return;
     try { await then(f); } catch (e) { status(`${f.name}: ${e?.message ?? e}`, true); }
 });
-// A Blob, an object URL and a temporary link: the browser's download.
+// A Blob, an object URL and a temporary link: the browser's download. body.dataset.downloads
+// counts them (the browser test tells a download the page never asked for from one the browser lost).
 function download(name, text, type) {
+    document.body.dataset.downloads = String(Number(document.body.dataset.downloads ?? 0) + 1);
     const url = URL.createObjectURL(new Blob([text], { type }));
     const a = document.createElement("a");
     a.href = url; a.download = name;

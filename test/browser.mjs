@@ -54,7 +54,7 @@
 //
 // Needs `npm run setup` first.
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -286,18 +286,47 @@ async function check(cdp, base) {
         await send("Emulation.setFocusEmulationEnabled", { enabled: true });
         await send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
         const downloads = mkdtempSync(join(tmpdir(), "atelier-dl-"));
-        await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads, eventsEnabled: !!process.env.ATELIER_DEBUG_REMESH });
-        // ATELIER_DEBUG_REMESH: the browser's own download events, in the remesh log (a save that never lands)
-        if (process.env.ATELIER_DEBUG_REMESH) cdp.on((m) => {
-            if (m.method === "Browser.downloadWillBegin") remeshLog.push(`cdp downloadWillBegin ${m.params.suggestedFilename} ${m.params.guid}`);
-            else if (m.method === "Browser.downloadProgress" && m.params.state !== "inProgress") remeshLog.push(`cdp downloadProgress ${m.params.state} ${m.params.guid}`);
+        // Each download is saved under its own id and read once Chrome says it completed: polling a
+        // reused name raced Chrome (a 0-byte placeholder for 30 s, a canceled one, a renamed one).
+        await cdp.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: downloads, eventsEnabled: true });
+        const dls = [];                       // {guid, name, state ("begun" | "completed" | "canceled"), taken}
+        cdp.on((m) => {
+            if (m.method === "Browser.downloadWillBegin") {
+                dls.push({ guid: m.params.guid, name: m.params.suggestedFilename, state: "begun", taken: false });
+                remeshLog.push(`cdp downloadWillBegin ${m.params.suggestedFilename} ${m.params.guid}`);
+            } else if (m.method === "Browser.downloadProgress" && m.params.state !== "inProgress") {
+                const d = dls.find((x) => x.guid === m.params.guid);
+                if (d) d.state = m.params.state;
+                remeshLog.push(`cdp downloadProgress ${m.params.state} ${m.params.guid}`);
+            }
         });
-        // a download lands in the folder; a later one of the same name replaces it (the old one is deleted first)
-        // a download that never lands says what the folder holds (Chrome can leave a 0-byte placeholder)
         const folder = () => readdirSync(downloads).map((f) => { try { return `${f} (${statSync(join(downloads, f)).size} B)`; } catch (e) { return `${f} (${e.code})`; } }).join(", ") || "empty";
-        const waitFile = (name) => (remeshLog.push(`test waits for ${name}`), until(`${name} downloaded`, () => { const f = join(downloads, name); return existsSync(f) && readFileSync(f, "utf8"); }, 30000)
-            .catch((e) => { throw new Error(`${e.message} (the download folder: ${folder()})`); }));
-        const takeFile = async (name) => { const t = await waitFile(name); rmSync(join(downloads, name), { force: true }); return t; };
+        const pageDownloads = async () => Number(await evaluate(`document.body.dataset.downloads ?? 0`));
+        // `trigger()` makes the page download `name`; the text, also left at downloads/<name>.
+        // A download the page asked for (its counter rose) that Chrome lost or canceled is asked
+        // for once more; a download the page never asked for fails.
+        const waitFile = async (name, trigger) => {
+            remeshLog.push(`test waits for ${name}`);
+            for (let attempt = 1; ; attempt++) {
+                const asked = await pageDownloads();
+                for (const d of dls) if (d.name === name) d.taken = true;    // only a download from this trigger on
+                await trigger();
+                const d = await until(`${name} downloaded`, () => dls.find((x) => !x.taken && x.name === name && x.state !== "begun"), attempt === 1 ? 15000 : 30000).catch(() => null);
+                if (d?.state === "completed") {
+                    for (const x of dls) if (x.name === name) x.taken = true;
+                    const f = join(downloads, name);
+                    rmSync(f, { force: true });
+                    renameSync(join(downloads, d.guid), f);
+                    return readFileSync(f, "utf8");
+                }
+                const pageAsked = (await pageDownloads()) > asked;
+                remeshLog.push(`test: ${name} ${d ? d.state : "never began"} (attempt ${attempt}, the page ${pageAsked ? "asked" : "did not ask"})`);
+                if (attempt === 1 && pageAsked) continue;
+                throw new Error(`timed out waiting for ${name} downloaded: ${d ? d.state : "no download began"}, the page ${pageAsked ? "asked for it" : "never asked"}, attempt ${attempt} (the download folder: ${folder()})`);
+            }
+        };
+        const takeFile = async (name, trigger) => { const t = await waitFile(name, trigger); rmSync(join(downloads, name), { force: true }); return t; };
+        const save = () => key("s", "KeyS", 83, 2);
         const pickInto = async (button, file, accept) => {
             await evaluate(`document.getElementById("${button}").click()`);
             const got = await evaluate(`document.getElementById("file-in").accept`);
@@ -546,7 +575,7 @@ async function check(cdp, base) {
                     writeFileSync(join(downloads, "darts.json"), src.save());
                     src.free();
                 }
-                const saveDoc = async () => { await key("s", "KeyS", 83, 2); return JSON.parse(await takeFile("garment.json")); };
+                const saveDoc = async () => JSON.parse(await takeFile("garment.json", save));
                 const nodeIn = (doc, id) => doc.nodes.find((n) => n.id === id);
                 const statusNow = () => evaluate(`document.getElementById("status-text").textContent`);
                 const simNow = () => evaluate(`document.body.dataset.sim ?? "off"`);
@@ -678,7 +707,7 @@ async function check(cdp, base) {
             // and undone; then the garment simulates and the trims item's vertices follow the cloth.
             // Alone: ATELIER_S3_ONLY=1; shots on ATELIER_SHOT_S3 (-2d, -sim).
             const s3Block = async () => {
-                const saveDoc = async () => { await key("s", "KeyS", 83, 2); return JSON.parse(await takeFile("garment.json")); };
+                const saveDoc = async () => JSON.parse(await takeFile("garment.json", save));
                 const nodeIn = (doc, id) => doc.nodes.find((n) => n.id === id);
                 const statusNow = () => evaluate(`document.getElementById("status-text").textContent`);
                 const simNow = () => evaluate(`document.body.dataset.sim ?? "off"`);
@@ -1124,7 +1153,7 @@ async function check(cdp, base) {
                 const p = json.nodes.find((n) => n.kind === "garment.pattern" && n.label === label);
                 return json.nodes.find((n) => n.id === p.outline).path;
             };
-            const saveNow = async () => { await key("s", "KeyS", 83, 2); return JSON.parse(await takeFile("garment.json")); };
+            const saveNow = async () => JSON.parse(await takeFile("garment.json", save));
             const before = outlineOf(await saveNow(), "Piece 2");
             const xs = [before.start[0], ...before.segments.map((s) => s.to[0])];
             const worldPerPx = (Math.max(...xs) - Math.min(...xs)) / (d[0] - c[0]);
@@ -1189,8 +1218,7 @@ async function check(cdp, base) {
             await evaluate(`document.querySelector('#browser-patterns li[data-kind=pattern]').click()`);
             await until("the Bodice's fields", () => evaluate(`!!${field("allowance")}`), 30000);
             await typeInto("allowance", "14");
-            await key("s", "KeyS", 83, 2);
-            const json = JSON.parse(await takeFile("garment.json"));
+            const json = JSON.parse(await takeFile("garment.json", save));
             const patterns = json.nodes.filter((n) => n.kind === "garment.pattern");
             if (patterns.length !== 2) throw new Error(`the saved garment has ${patterns.length} garment.pattern nodes, not 2`);
             const bodice = patterns.find((p) => p.label === "Bodice");
@@ -1313,8 +1341,7 @@ async function check(cdp, base) {
             await a2Block();
 
             // 6. DXF export: one BLOCK per piece; imported into a new document, four pieces
-            await evaluate(`document.getElementById("menu-export-dxf").click()`);
-            const dxf = await waitFile("garment.dxf");
+            const dxf = await waitFile("garment.dxf", () => evaluate(`document.getElementById("menu-export-dxf").click()`));
             const blocks = dxf.split(/\r?\n/).map((l) => l.trim()).filter((l, i, all) => l === "BLOCK" && all[i - 1] === "0").length;
             if (blocks !== 4) throw new Error(`the DXF has ${blocks} BLOCKs, not 4`);
             await evaluate(`document.getElementById("menu-new").click()`);
@@ -1811,7 +1838,7 @@ ${remeshLog.slice(-200).join("\n")}
             const firstId2 = await evaluate(`document.querySelector('#browser-patterns li[data-kind=pattern]').dataset.id`);
             await until("the survivor still selected", async () => (await onIds()) === firstId2, 30000);
             const onlyOutline = (json) => json.nodes.find((n) => n.kind === "profile.path" && n.id === `${firstId2}_outline`).path;
-            const saveJson = async () => { await key("s", "KeyS", 83, 2); return JSON.parse(await takeFile("garment.json")); };
+            const saveJson = async () => JSON.parse(await takeFile("garment.json", save));
             const before1 = onlyOutline(await saveJson());
             let onPiece = null;
             for (const [fx, fy] of [[0.5, 0.5], [0.3, 0.5], [0.4, 0.5], [0.2, 0.5], [0.6, 0.5], [0.35, 0.4], [0.35, 0.6]]) {
