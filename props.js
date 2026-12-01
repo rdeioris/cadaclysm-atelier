@@ -2,7 +2,7 @@
 // Pure (no DOM, no kernel), so Node tests it. atelier.js draws the fields and posts the ops.
 import * as model from "./model.js";
 import { PRESETS, presetParams, DISPLAY, presetNote, matchingPreset } from "./fabrics.js";
-import { SLOTS, HOOD_SLOTS, slotFields, fabricColours, COLOUR, AT_LABEL, CUSTOM_LABEL } from "./arrange.js";
+import { SLOTS, HOOD_SLOTS, TOP_SLOT, slotFields, fabricColours, COLOUR, AT_LABEL, CUSTOM_LABEL } from "./arrange.js";
 import { simFields, simValidate, simOps, SIM_KINDS } from "./simprops.js";
 import { formOptions, bodyFields, poseFields, CUSTOM } from "./bodypanel.js";
 import { materialFields, validateMaterial, materialOps, isMaterialKey } from "./materials.js";
@@ -76,6 +76,7 @@ export function fieldsFor(selection, nodes, drawings, avatar = null, looks = {})
         const placed = nodes.filter((x) => x.kind === "garment.pattern" && x.id !== n.id && x.frame && x.frame !== "xy");
         const slots = [{ value: "none", label: "none (floor)" },
             ...Object.entries(SLOTS).map(([value, s]) => ({ value, label: s.label })),
+            { value: "top", label: TOP_SLOT.label },
             ...(avatar?.landmarks?.head ? Object.entries(HOOD_SLOTS).map(([value, s]) => ({ value, label: s.label })) : []),
             ...placed.map((x) => ({ value: `on:${x.id}`, label: `On ${x.label ?? x.id}` }))];
         // a point picked on the avatar (Place on avatar) or a gizmo placement: shown, not offered

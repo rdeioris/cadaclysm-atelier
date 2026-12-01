@@ -91,6 +91,41 @@ export function hoodFrame(side, head, hpsY, pb) {
     return { origin: [0, 1, 2].map((i) => corner[i] - fx * x[i] - pb[1] * y[i]), x, y };
 }
 
+// Above the form, face up: a piece that drapes down from on top (a yoke, a cape, a hat's crown).
+// Its centre stands TOP_GAP over the form's highest point, over the head's centre on a form with
+// one; its 2D up runs to the form's back, as on the floor. Arrange never picks it: only the Slot
+// select does.
+export const TOP_SLOT = { label: "Top" };
+const TOP_GAP = 60;      // mm between the form's top and the piece
+export function topFrame(avatarBounds, lm, pb) {
+    const head = lm?.head;
+    const y = Math.max(avatarBounds[4], head?.top ?? -Infinity) + TOP_GAP;
+    const cx = head ? head.centre[0] : (avatarBounds[0] + avatarBounds[3]) / 2;
+    const cz = head ? head.centre[2] : (avatarBounds[2] + avatarBounds[5]) / 2;
+    const x = [1, 0, 0], yAxis = [0, 0, -1];
+    const px = (pb[0] + pb[2]) / 2, py = (pb[1] + pb[3]) / 2;
+    return { origin: [0, 1, 2].map((i) => [cx, y, cz][i] - px * x[i] - py * yAxis[i]), x, y: yAxis };
+}
+
+// ---- the floor the cloth lands on ----
+// The View's grid (atelier-worker.js) is the world's floor, 4 m square about the origin at
+// y = 0; the cloth collides with the avatar mesh only, so the floor goes into that mesh as a
+// closed slab: its top at y = 0 (or at the avatar's lowest point, if that is lower), its faces
+// counter-clockwise from outside, as the collider wants. -> {positions, indices}
+export const FLOOR_HALF = 2000;     // mm, the grid's extent
+const FLOOR_DEPTH = 100;            // mm the slab goes down
+export function withFloor(avatar) {
+    const pos = avatar ? Array.from(avatar.positions) : [], idx = avatar ? Array.from(avatar.indices) : [];
+    let low = 0;
+    for (let i = 1; i < pos.length; i += 3) if (pos[i] < low) low = pos[i];
+    const h = FLOOR_HALF, base = pos.length / 3;
+    // corners: bit 0 x, bit 1 z, bit 2 top
+    for (let c = 0; c < 8; c++) pos.push(c & 1 ? h : -h, c & 4 ? low : low - FLOOR_DEPTH, c & 2 ? h : -h);
+    const quads = [[4, 6, 7, 5], [0, 1, 3, 2], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]];
+    for (const [a, b, c, d] of quads) idx.push(base + a, base + b, base + c, base + a, base + c, base + d);
+    return { positions: pos, indices: idx };
+}
+
 // A sleeve on a form's arm, wrapped as the T-shirt sample's are: its cap's top 40 mm past the
 // shoulder joint, the wrap 15 mm out from the joint's ball. limbFields puts pattern y = 0 at the
 // hem; a drawn piece's hem is at its bounds' y min.
@@ -371,6 +406,7 @@ export function slotFields(node, slot, avatarBounds, patternBounds, ctx = {}) {
         const wrap = host.wrap ? { ...host.wrap, radius: host.wrap.radius + LAYER_GAP * dLayer } : null;
         return { frame: onFrame(host.frame, dLayer), wrap, meta: meta() };
     }
+    if (slot === "top") return { frame: topFrame(avatarBounds, lm, patternBounds), wrap: null, meta: meta() };
     if (HOOD_SLOTS[slot]) {
         if (!lm?.head) throw new Error("this avatar has no head: the hood slots need one (Form: f-M with head)");
         return { frame: hoodFrame(HOOD_SLOTS[slot].side, lm.head, lm.hps_y, patternBounds), wrap: null, meta: meta() };
