@@ -54,7 +54,7 @@
 //
 // Needs `npm run setup` first.
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -286,9 +286,17 @@ async function check(cdp, base) {
         await send("Emulation.setFocusEmulationEnabled", { enabled: true });
         await send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
         const downloads = mkdtempSync(join(tmpdir(), "atelier-dl-"));
-        await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads, eventsEnabled: false });
+        await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads, eventsEnabled: !!process.env.ATELIER_DEBUG_REMESH });
+        // ATELIER_DEBUG_REMESH: the browser's own download events, in the remesh log (a save that never lands)
+        if (process.env.ATELIER_DEBUG_REMESH) cdp.on((m) => {
+            if (m.method === "Browser.downloadWillBegin") remeshLog.push(`cdp downloadWillBegin ${m.params.suggestedFilename} ${m.params.guid}`);
+            else if (m.method === "Browser.downloadProgress" && m.params.state !== "inProgress") remeshLog.push(`cdp downloadProgress ${m.params.state} ${m.params.guid}`);
+        });
         // a download lands in the folder; a later one of the same name replaces it (the old one is deleted first)
-        const waitFile = (name) => until(`${name} downloaded`, () => { const f = join(downloads, name); return existsSync(f) && readFileSync(f, "utf8"); }, 30000);
+        // a download that never lands says what the folder holds (Chrome can leave a 0-byte placeholder)
+        const folder = () => readdirSync(downloads).map((f) => { try { return `${f} (${statSync(join(downloads, f)).size} B)`; } catch (e) { return `${f} (${e.code})`; } }).join(", ") || "empty";
+        const waitFile = (name) => (remeshLog.push(`test waits for ${name}`), until(`${name} downloaded`, () => { const f = join(downloads, name); return existsSync(f) && readFileSync(f, "utf8"); }, 30000)
+            .catch((e) => { throw new Error(`${e.message} (the download folder: ${folder()})`); }));
         const takeFile = async (name) => { const t = await waitFile(name); rmSync(join(downloads, name), { force: true }); return t; };
         const pickInto = async (button, file, accept) => {
             await evaluate(`document.getElementById("${button}").click()`);

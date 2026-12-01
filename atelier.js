@@ -1310,7 +1310,11 @@ const menu = {
     },
     open() { pickFile(".json,application/json", async (f) => { const text = await f.text(); cancelPreview(); fitNext = true; setSelection(null); change("open", { text }); }); },
     // after the 2D events in flight and the tool results still queued (a drag's last step): they are saved too
-    save() { afterGesture(() => { document.activeElement?.blur(); cancelPreview(); post({ kind: "save" }); }); },
+    save() {
+        const dbgSave = (what) => { if (globalThis.ATELIER_DEBUG_REMESH) console.log("[remesh]", performance.now().toFixed(0), "page save", what, `pending2d=${pending2d.size} queue=${queue.pending} held=${keyHold.busy}`); };
+        dbgSave("asked");
+        afterGesture(() => { dbgSave("posted"); document.activeElement?.blur(); cancelPreview(); post({ kind: "save" }); });
+    },
     importDxf() { pickFile(".dxf", async (f) => { const text = await f.text(); cancelPreview(); fitNext = true; change("importDxf", { text, fabric: currentFabric() }); }); },
     exportDxf() { document.activeElement?.blur(); post({ kind: "exportDxf" }); },
     avatar() {
@@ -1389,6 +1393,7 @@ worker.onmessage = ({ data: m }) => {
         case "path": waiting.get(m.reqId)?.resolve(m.path); waiting.delete(m.reqId); break;
         case "saved":
             if (film?.onSaved(m.text)) break;
+            if (globalThis.ATELIER_DEBUG_REMESH) console.log("[remesh]", performance.now().toFixed(0), "page saved: download", `${m.text.length} chars, user activation ${navigator.userActivation?.isActive}`);
             download("garment.json", m.text, "application/json"); status(`saved garment.json: ${(m.text.length / 1024).toFixed(1)} KB`); break;
         case "dxf": download("garment.dxf", m.text, "application/dxf"); status(`saved garment.dxf: ${(m.text.length / 1024).toFixed(1)} KB`); break;
         case "error":
