@@ -114,11 +114,14 @@ const one = (ops) => { assert.equal(ops.length, 1); return ops[0].fields; };
     assert.deepEqual(fieldsFor({ kind: "internal", id: "p1", index: 9 }, nodes, new Map()), [], "a gone line has no rows");
     const internal = (ops) => one(ops).internal;
     let l = internal(opsFor(fold, nodes, "angle", 90));
-    assert.equal(l[1].angle, 90);
+    assert.equal(l[1].angle, Math.PI / 2, "90 degrees in the panel reaches the document as π/2");
     assert.equal(l[0].angle, undefined, "the other line as it was");
     const folded = m.withAdded(nodes, opsFor(fold, nodes, "angle", 90));
     l = internal(opsFor(fold, folded, "fold_strength", 2));
-    assert.deepEqual([l[1].angle, l[1].strength], [90, 2]);
+    assert.deepEqual([l[1].angle, l[1].strength], [Math.PI / 2, 2]);
+    assert.equal(fieldsFor(fold, folded, new Map()).find((x) => x.key === "angle").value, 90, "and reads back as 90 degrees");
+    assert.equal(internal(opsFor(fold, nodes, "angle", 360))[1].angle, 2 * Math.PI, "360 degrees is exactly 2π");
+    assert.equal(internal(opsFor(fold, nodes, "angle", 0))[1].angle, 0);
     assert.equal(internal(opsFor(fold, folded, "angle", 180))[1].angle, undefined, "180: the default, left out");
     // a fold made a plain line loses its angle and strength (the kernel refuses them on a line)
     const strong = m.withAdded(folded, opsFor(fold, folded, "fold_strength", 2));

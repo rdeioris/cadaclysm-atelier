@@ -5,6 +5,7 @@
 // and left out (a null removes it) when it is the default, so a garment that uses none of these
 // saves exactly as before.
 import { setPattern } from "./model.js";
+import { foldRadians, foldDegrees } from "./angles.js";
 import { removeTack } from "./tacks.js";
 import { lineRemovedOps, trimName } from "./trims.js";
 import { s2Fields, groupOfLine } from "./pleats.js";
@@ -70,7 +71,7 @@ export function simFields(selection, n, nodes) {
             { key: "line_kind", label: "Kind", unit: "", type: "select", value: l.kind, options: kinds,
                 tip: "A fold line folds the cloth along it by its angle; a plain line and a dart are drawn only." },
             ...(l.kind === "fold" ? [
-                { key: "angle", label: "Fold angle", unit: "°", type: "number", value: l.angle ?? 180,
+                { key: "angle", label: "Fold angle", unit: "°", type: "number", value: l.angle == null ? 180 : foldDegrees(l.angle),
                     tip: "CLO's fold angle: 180 lies flat, 0 folds the piece shut toward its front, 360 toward its back." },
                 { key: "fold_strength", label: "Fold strength", unit: "×", type: "number", value: l.strength ?? 1,
                     tip: "Multiplies the bending that holds the fold (0: a free hinge)." },
@@ -172,7 +173,7 @@ export function simOps(selection, nodes, key, value) {
             l.kind = value;
             // a fold's angle and strength are for fold lines only (the kernel refuses them on another)
             if (value !== "fold") { delete l.angle; delete l.strength; }
-        } else if (key === "angle") { if (value === 180) delete l.angle; else l.angle = value; }
+        } else if (key === "angle") { if (value === 180) delete l.angle; else l.angle = foldRadians(value); }
         else if (key === "fold_strength") { if (value === 1) delete l.strength; else l.strength = value; }
         else {
             const e = elasticAfter(l.elastic ?? null, key, value);

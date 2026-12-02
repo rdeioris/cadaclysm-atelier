@@ -28,7 +28,7 @@ function fixture() {
     a.apply(m.addSeam(a.nodes(), { a: "p1", b: "p2", a_from: 200, a_to: 500, b_from: 600, b_to: 900, reversed: true, anchor: { a: [1, 0, 1], b: [3, 0, 1] } }).ops, "seam");
     a.apply(addTack(a.nodes(), { a: "p1", a_at: [10, 10], b: "p2", b_at: [310, 10] }).ops, "tack");
     a.apply(m.setPattern(a.nodes(), "p1", {
-        internal: [dart(100), { kind: "fold", angle: 90, path: { start: [10, 50], segments: [{ type: "line", to: [190, 50] }] } }],
+        internal: [dart(100), { kind: "fold", angle: Math.PI / 2, path: { start: [10, 50], segments: [{ type: "line", to: [190, 50] }] } }],
         notches: [{ at: 580, kind: "slit", depth: 6 }, { at: 620, kind: "slit", depth: 6 }],
     }), "dart");
     return a;
@@ -44,7 +44,7 @@ const kernelTacks = (a) => a.f("garment_tacks")(a.g).length / 7;
     const p = node(a, "p1"), outline = node(a, "p1_outline").path;
     assert.ok(hasPoint(outline, [100, 200]) && hasPoint(outline, [80, 300]) && hasPoint(outline, [120, 300]), "the apex and the legs' ends are outline points");
     assert.deepEqual(p.internal.map((l) => l.kind), ["fold"], "the mark removed, the fold kept");
-    assert.equal(p.internal[0].angle, 90, "the fold keeps its angle");
+    assert.equal(p.internal[0].angle, Math.PI / 2, "the fold keeps its angle");
     const g = node(a, "garment");
     assert.equal(g.seams.length, 2, "a seam sewing the legs");
     const s = node(a, g.seams[1]);
@@ -69,8 +69,8 @@ const kernelTacks = (a) => a.f("garment_tacks")(a.g).length / 7;
     a.commit(a.dartOps("p1", 0, "fold"), "close dart (fold)");
     const p = node(a, "p1");
     assert.deepEqual(p.internal.map((l) => l.kind), ["line", "fold", "line", "fold"]);
-    assert.equal(p.internal[3].angle, 360, "the centre line folds fully back");
-    assert.equal(p.internal[1].angle, 90, "the old fold kept");
+    assert.equal(p.internal[3].angle, 2 * Math.PI, "the centre line folds fully back");
+    assert.equal(p.internal[1].angle, Math.PI / 2, "the old fold kept");
     const g = node(a, "garment");
     assert.equal(g.tacks.length, 6, "five tacks made beside the one there was");
     for (const t of g.tacks.slice(1)) { const n = node(a, t); assert.equal(n.a, "p1"); assert.equal(n.b, "p1"); }
@@ -121,7 +121,7 @@ const kernelTacks = (a) => a.f("garment_tacks")(a.g).length / 7;
     const g0 = p.pleats[0];
     assert.equal(g0.internal.length, 4, "two knife pleats, two folds each");
     for (const i of g0.internal) { assert.equal(p.internal[i].kind, "fold"); assert.equal(p.internal[i].prefold, true); }
-    assert.deepEqual(new Set(g0.internal.map((i) => p.internal[i].angle)), new Set([0, 360]), "valleys and mountains");
+    assert.deepEqual(new Set(g0.internal.map((i) => p.internal[i].angle)), new Set([0, 2 * Math.PI]), "valleys and mountains");
     assert.equal(g0.tacks.length, 2, "a top tack a pleat");
     for (const t of g0.tacks) assert.equal(node(a, t).kind, "garment.tack");
     assert.deepEqual(node(a, "garment").tacks, ["t1", ...g0.tacks]);

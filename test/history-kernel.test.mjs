@@ -29,6 +29,6 @@ b.load(text);
 assert.equal(b.head(), "c0", "Open: the file's history is not the user's");
 assert.equal(b.undo(), false);
 assert.deepEqual(b.nodes().map((n) => n.id), a.nodes().map((n) => n.id));
-assert.equal(JSON.parse(b.save()).version, 3, "a saved, cleared document is format version 3");
+assert.equal(JSON.parse(b.save()).version, 7, "a saved, cleared document is format version 7 (angles in radians)");
 a.free(); b.free();
 console.log("history-kernel: ok");

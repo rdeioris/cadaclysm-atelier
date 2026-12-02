@@ -1,5 +1,5 @@
 // The simulation's 2D tools (spec S1 §6), registered in tools.js's TOOLS: Fold line (an internal
-// line of kind "fold" on a piece; its angle is set in the property panel, 180 flat until then)
+// line of kind "fold" on a piece; its angle is set in the property panel (degrees, 180 flat until then; the document holds radians))
 // and Tack (a point on one piece, then a point on the same or another piece: a garment.tack
 // joining them). And the tacks as the 2D window draws them: a marker at each end and a thin line
 // between. Gesture machines as tools.js's: down/move/up/key returning {ops?, overlay?, select?,

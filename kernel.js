@@ -6,6 +6,7 @@ import { redistributeOps, namesPiece } from "./seamgroup.js";
 import { arcAt } from "./view2d.js";
 import { translatePath } from "./drape.js";
 import { bucklingMigration } from "./fabrics.js";
+import { isFlat } from "./angles.js";
 import { reslotOps } from "./reslot.js";
 import * as G from "./grading.js";
 import { addTack } from "./tacks.js";
@@ -1542,7 +1543,7 @@ export class Atelier {
             if (!sameJson(before.internal, after.internal) || !sameJson([...before.elastic], [...after.elastic])) {
                 fields.internal = after.internal.map((l, i) => {
                     const rec = { kind: l.kind, path: l.path };
-                    if (l.fold && l.fold[0] !== 180) rec.angle = l.fold[0];
+                    if (l.fold && !isFlat(l.fold[0])) rec.angle = l.fold[0];
                     if (l.fold && l.fold[1] !== 1) rec.strength = l.fold[1];
                     if (l.prefold) rec.prefold = true;
                     const e = after.elastic.get(i);
@@ -1663,7 +1664,7 @@ export class Atelier {
         return out;
     }
     // Pattern `pid` of scratch garment `s` as the document records it: outline path, internal
-    // lines {kind, path, fold: [angle, strength] | null, prefold}, the internal lines' elastics
+    // lines {kind, path, fold: [angle (radians), strength] | null, prefold}, the internal lines' elastics
     // (index -> {ratio, stiffness}), notches [at, kind code, depth], allowance and pins.
     pieceRows(s, pid) {
         const outline = this.pathOf(this.f("garment_pattern_outline")(s, pid));

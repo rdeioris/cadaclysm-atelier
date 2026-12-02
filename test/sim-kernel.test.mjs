@@ -59,7 +59,7 @@ const pid = (id) => a.patternIndex(id);
     assert.equal(so[5], -5000);
     assert.ok(so.filter((x) => !Number.isNaN(x)).length === 2, "the other options unset");
     assert.deepEqual(Array.from(f("garment_pins")(a.g)), [pid("p1"), 20, 180]);
-    assert.deepEqual(Array.from(f("garment_fold")(a.g, pid("p1"), 0)), [90, 2]);
+    assert.deepEqual(Array.from(f("garment_fold")(a.g, pid("p1"), 0)), [Math.PI / 2, 2]);
     assert.deepEqual(Array.from(f("garment_piece_sim")(a.g, pid("p2"))), [1, 1, 0]);
     assert.deepEqual(Array.from(f("garment_piece_sim")(a.g, pid("p1"))), [0, 2, 3]);
     assert.ok(f("garment_tacks")(a.g).length > 0, "one tack");
