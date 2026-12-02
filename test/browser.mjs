@@ -45,7 +45,9 @@
 //     ATELIER_FPS=1 ...                                  # also the drape's rate over frames 60..180
 //                                                        # (with ATELIER_SHOT: the picture at frame 180)
 //     ATELIER_FPS_GATE=16.7 ATELIER_SEW_GATE=16.7 ...    # fail above these medians (ms/frame): draped 60..180,
-//                                                        # sewing 0..60 (ATELIER_GPU_TIMING=1: untimed frames, a sewing trace)
+//                                                        # sewing 0..60 (ATELIER_GPU_TIMING=1: untimed frames, with the
+//                                                        # p90, the mean and a sewing trace; without timing both
+//                                                        # gates take the wall-time mean, and say so)
 //     ATELIER_MATERIALS=1 ...                            # only the V2 block (materials), on the sample: the fabric
 //                                                        # to denim, a chest print (a PNG made here), Simulate, the
 //                                                        # cloth's textures in, drape ATELIER_DRAPE_FRAMES
@@ -1716,7 +1718,7 @@ ${remeshLog.slice(-200).join("\n")}
                 console.log(`fps: ${fps.toFixed(1)} (${(1000 / fps).toFixed(1)} ms/frame), sew ${sew.toFixed(1)}, engine ${engine}, vertices ${vertices}`);
                 console.log(`fps meter: ${meter}; ${await health()}`);
                 // the frames' own ms (the timed frames and the ones after them left out) when timing is on
-                let gateMs = 1000 / fps, sewMs = 1000 / sew;
+                let gateMs = 1000 / fps, sewMs = 1000 / sew, sewStat = "mean (wall time, no timing)", gateStat = sewStat;
                 if (process.env.ATELIER_GPU_TIMING) {
                     const timing = JSON.parse((await evaluate(`document.body.dataset.gpuTiming ?? ""`)) || "null");
                     const table = timingTable(timing?.samples);
@@ -1724,22 +1726,28 @@ ${remeshLog.slice(-200).join("\n")}
                     console.log(`gpu timing: ${timing.samples.length} timed frames, median frame ${table.frameMs.toFixed(2)} ms (split)`);
                     for (const r of table.rows) console.log(`  ${r.name.padEnd(12)} ${r.ms.toFixed(2).padStart(7)} ms  ${(100 * r.share).toFixed(1).padStart(5)} %`);
                     const ms = timing.steps.filter(([fr]) => fr > 60 && fr <= 180).map(([, m]) => m).sort((a, b) => a - b);
-                    if (ms.length) { gateMs = ms[ms.length >> 1]; console.log(`median ms/frame, ${ms.length} untimed frames in 60..180: ${gateMs.toFixed(2)}`); }
+                    if (ms.length) { gateMs = ms[ms.length >> 1]; gateStat = "median"; console.log(`median ms/frame, ${ms.length} untimed frames in 60..180: ${gateMs.toFixed(2)}`); }
                     const sms = timing.steps.filter(([fr]) => fr > 0 && fr <= 60).map(([, m]) => m).sort((a, b) => a - b);
-                    if (sms.length) { sewMs = sms[sms.length >> 1]; console.log(`median ms/frame, ${sms.length} untimed frames in 0..60 (sewing): ${sewMs.toFixed(2)}; mean over 0..60 ${(1000 / sew).toFixed(2)}`); }
+                    // the gate is the median of the frame-done intervals; with frames in flight a round trip's
+                    // stall is followed by intervals near 0, so the p90 and the wall-time mean go beside it
+                    if (sms.length) {
+                        sewMs = sms[sms.length >> 1]; sewStat = "median";
+                        const p90 = sms[Math.min(sms.length - 1, Math.floor(0.9 * sms.length))];
+                        console.log(`sewing 0..60: median ${sewMs.toFixed(2)} ms/frame over ${sms.length} untimed frame-done intervals, p90 ${p90.toFixed(2)}, mean ${(1000 / sew).toFixed(2)} (wall time / frames)`);
+                    }
                     for (const s of timing.samples.filter((x) => x.frame <= 60))
                         console.log(`sewing timed frame ${s.frame}: ${s.frameMs.toFixed(2)} ms (${s.groups.map((g) => `${g.name} ${g.ms.toFixed(2)}`).join(", ")})`);
                     if (timing.trace?.length) sewTrace(timing.trace);
                 }
                 if (process.env.ATELIER_SEW_GATE) {
                     const limit = Number(process.env.ATELIER_SEW_GATE);
-                    if (!(sewMs <= limit)) { console.log(`not ok: sewing median ${sewMs.toFixed(2)} ms/frame is above the gate ${limit} ms`); process.exitCode = 1; throw new Error(`sewing gate: ${sewMs.toFixed(2)} ms > ${limit} ms`); }
-                    ok(`sewing gate: median ${sewMs.toFixed(2)} ms/frame <= ${limit} ms`);
+                    if (!(sewMs <= limit)) { console.log(`not ok: sewing ${sewStat} ${sewMs.toFixed(2)} ms/frame is above the gate ${limit} ms`); process.exitCode = 1; throw new Error(`sewing gate: ${sewStat} ${sewMs.toFixed(2)} ms > ${limit} ms`); }
+                    ok(`sewing gate: ${sewStat} ${sewMs.toFixed(2)} ms/frame <= ${limit} ms`);
                 }
                 if (process.env.ATELIER_FPS_GATE) {
                     const limit = Number(process.env.ATELIER_FPS_GATE);
-                    if (!(gateMs <= limit)) { console.log(`not ok: median ${gateMs.toFixed(2)} ms/frame is above the gate ${limit} ms`); process.exitCode = 1; throw new Error(`speed gate: ${gateMs.toFixed(2)} ms > ${limit} ms`); }
-                    ok(`speed gate: median ${gateMs.toFixed(2)} ms/frame <= ${limit} ms`);
+                    if (!(gateMs <= limit)) { console.log(`not ok: ${gateStat} ${gateMs.toFixed(2)} ms/frame is above the gate ${limit} ms`); process.exitCode = 1; throw new Error(`speed gate: ${gateMs.toFixed(2)} ms > ${limit} ms`); }
+                    ok(`speed gate: ${gateStat} ${gateMs.toFixed(2)} ms/frame <= ${limit} ms`);
                 }
                 await evaluate(`document.getElementById("sim-toggle").click()`);
                 await until("paused", async () => (await simState()) === "paused", 30000);
