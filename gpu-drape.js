@@ -190,6 +190,7 @@ export class GpuDrape extends Drape {
 // ATELIER_DEBUG_REMESH: one console line per re-mesh hand-off event (the grain flake, S4 §4).
 const TIMED_EVERY = 30;   // ?gpuTiming=1: one frame in this many is timed
 const TRACE_FRAMES = 60;  // ?gpuTiming=1: the sewing frames traced submit by submit
+const IN_FLIGHT = 3;      // frames submitted and not yet reported
 const dbg = (...a) => { if (globalThis.ATELIER_DEBUG_REMESH) console.log("[remesh]", performance.now().toFixed(0), ...a); };
 export class GpuDrapeHost {
     // `viewer` the View, `k` the kernel module it was loaded with.
@@ -320,45 +321,45 @@ export class GpuDrapeHost {
     // Work waiting for a positions read: a garment update or a GIA change.
     due() { return !!this.pending || this.reshow; }
 
-    // Two frames in flight: step frame N+1, then await frame N's health and report it, so the
-    // GPU always has the next frame queued while the CPU reads the last one back.
+    // IN_FLIGHT frames in flight: step frame N+1, then await the oldest frame's health and
+    // report it, so the GPU always has the next frames queued while the CPU reads one back.
     async loop() {
         if (this.looping) return;
         this.looping = true;
-        let inflight = null;
+        let inflight = [];
+        const drain = async () => { while (inflight.length) await this.finish(inflight.shift()); };
         this.lastDone = 0;
         try {
             while (this.running && this.drape?.id) {
                 try {
                     if (this.due()) {
                         const t0 = performance.now();
-                        if (inflight) { const f = inflight; inflight = null; await this.finish(f); }
+                        await drain();
                         dbg("loop: due, finish took", `${(performance.now() - t0).toFixed(0)} ms`);
                         await this.applyPending();
                     } else if (this.budget <= 0) {
                         // a film step's frames are all submitted: report the last, then stop
-                        if (inflight) { const f = inflight; inflight = null; await this.finish(f); }
+                        await drain();
                         if (this.budget > 0) continue;         // a new run came in meanwhile
                         if (this.running) { this.running = false; this.state(); }   // a pause meanwhile has said so already
                         break;
                     } else {
                         // a timed frame asks nothing to be in flight: stepClothTimed refuses during a round trip
-                        if (this.timedDue() && inflight) { const f = inflight; inflight = null; await this.finish(f); }
+                        if (this.timedDue()) await drain();
                         const f = this.submit();
                         this.budget -= f.n;                    // frames stepped: a held-back submit steps none
-                        const prev = inflight;
-                        inflight = f;
+                        inflight.push(f);
                         const t0 = performance.now();
-                        if (prev) await this.finish(prev);
+                        while (inflight.length >= IN_FLIGHT) await this.finish(inflight.shift());
                         const ms = performance.now() - t0;
                         if (ms > 150) dbg("loop: finish slow", `${ms.toFixed(0)} ms frame=${this.frames}`);
                     }
-                } catch (e) { inflight = null; this.running = false; this.state({ error: String(e?.message ?? e) }); }
+                } catch (e) { inflight = []; this.running = false; this.state({ error: String(e?.message ?? e) }); }
                 const ty = performance.now();
                 await this.yieldTask();
                 if (performance.now() - ty > 150) dbg("loop: yield slow", `${(performance.now() - ty).toFixed(0)} ms`);
             }
-            if (inflight) await this.finish(inflight).catch(() => {});
+            await drain().catch(() => {});
         } finally { this.looping = false; }
     }
     // One frame submitted, its health asked for (not awaited).
