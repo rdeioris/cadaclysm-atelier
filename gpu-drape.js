@@ -190,7 +190,7 @@ export class GpuDrape extends Drape {
 // ATELIER_DEBUG_REMESH: one console line per re-mesh hand-off event (the grain flake, S4 §4).
 const TIMED_EVERY = 30;   // ?gpuTiming=1: one frame in this many is timed
 const TRACE_FRAMES = 60;  // ?gpuTiming=1: the sewing frames traced submit by submit
-const IN_FLIGHT = 3;      // frames submitted and not yet reported
+const IN_FLIGHT = 4;      // frames submitted and not yet reported
 const dbg = (...a) => { if (globalThis.ATELIER_DEBUG_REMESH) console.log("[remesh]", performance.now().toFixed(0), ...a); };
 export class GpuDrapeHost {
     // `viewer` the View, `k` the kernel module it was loaded with.
