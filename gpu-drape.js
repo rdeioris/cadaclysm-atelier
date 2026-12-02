@@ -191,8 +191,8 @@ export class GpuDrape extends Drape {
 const TIMED_EVERY = 30;   // ?gpuTiming=1: one frame in this many is timed
 const TRACE_FRAMES = 60;  // ?gpuTiming=1: the sewing frames traced submit by submit
 // Frames submitted and not yet reported. The cost of a deep queue: an edit (`due`: an update, a
-// GIA change) drains up to IN_FLIGHT frames before its positions read (about 70 ms at 17 ms a
-// frame), a pin's read waits behind them, and a blow-up is reported up to IN_FLIGHT frames late.
+// GIA change) drains up to IN_FLIGHT frames before its positions read (about 50-70 ms at 12.5-17
+// ms a frame), a pin's read waits behind them, and a blow-up is reported up to IN_FLIGHT frames late.
 const IN_FLIGHT = 4;
 const dbg = (...a) => { if (globalThis.ATELIER_DEBUG_REMESH) console.log("[remesh]", performance.now().toFixed(0), ...a); };
 export class GpuDrapeHost {
@@ -212,6 +212,8 @@ export class GpuDrapeHost {
         this.frames = 0;              // frames stepped since the build
         this.timing = false;          // ?gpuTiming=1: every TIMED_EVERY-th frame is stepped by stepClothTimed
         this.submitted = 0;           // frames submitted since the build (the timing's clock)
+        this.retime = false;          // a timed frame met a round trip: time the first frame that steps after it
+        this.lastStepped = 0;         // frames the last plain submit stepped (0: a round trip in flight)
         this.stepped = 0;             // frames stepped by the submits so far (the trace's frame index)
         this.samples = [];            // the timed frames' { frameMs, groups }
         this.steps = [];              // [frame, ms] of the untimed frames (a timed frame and its successor left out)
@@ -370,7 +372,13 @@ export class GpuDrapeHost {
         } finally { this.looping = false; }
     }
     // One frame submitted, its health asked for (not awaited).
-    timedDue() { return this.timing && this.submitted > 0 && this.submitted % TIMED_EVERY === 0; }
+    // A timed frame that met a round trip is asked again only once a plain submit steps (the trip
+    // landed): asked on every submit, each would drain the queue until then.
+    timedDue() {
+        if (!this.timing) return false;
+        if (this.retime) return this.lastStepped > 0;
+        return this.submitted > 0 && this.submitted % TIMED_EVERY === 0;
+    }
     submit() {
         const d = this.drape, gen = d.gen;
         const timed = this.timedDue();
@@ -378,12 +386,13 @@ export class GpuDrapeHost {
         const at = this.stepped;
         if (timed) {
             const t = performance.now(), f = this.submitTimed(d, gen, at);
-            this.stepped++;
-            if (at <= TRACE_FRAMES) f.h = this.traced(f.h, at, t, t, -1);   // -1: the timed frame
+            this.stepped++;                                                 // the fallback takes back what it did not step
+            if (at <= TRACE_FRAMES) { f.h = this.traced(f.h, at, t, t, -1); f.row = this.trace.at(-1); }   // -1: the timed frame
             return f;
         }
         const t0 = this.timing ? performance.now() : 0;
         const n = this.viewer.stepCloth(d.id, 1);
+        this.lastStepped = n;
         const t1 = this.timing ? performance.now() : 0;
         // a removed item's readback may fail: not an error once the item is gone
         let h = this.viewer.clothHealth(d.id).catch((e) => { if (d.gen === gen) throw e; return null; });
@@ -402,9 +411,14 @@ export class GpuDrapeHost {
     }
     // A timed frame: the frame steps as an untimed one (the next stepCloth draws its vertices), its
     // groups kept as a sample. "no timestamps" ends the timing, once; a round trip in flight is
-    // not an error: this frame steps plain and the timed one is asked again on a later frame.
+    // not an error: this frame steps plain (0 frames while the trip is in flight) and the timed one
+    // is asked again once a plain submit steps (timedDue). The frame counts 1 until the refusal
+    // lands, a microtask later, before the loop's next await gives a message a turn: `n`, the
+    // stepped count and the film budget are put right there.
     submitTimed(d, gen, at) {
-        const h = this.viewer.stepClothTimed(d.id).then((t) => {
+        const f = { d, gen, n: 1, h: null, timed: true };
+        this.retime = false;
+        f.h = this.viewer.stepClothTimed(d.id).then((t) => {
             if (d.gen === gen) this.samples.push({ ...t, frame: at });
             return this.viewer.clothHealth(d.id);
         }, (e) => {
@@ -413,15 +427,21 @@ export class GpuDrapeHost {
                 this.timing = false;
                 this.state({ reason: "GPU timing is off: this device has no timestamp queries" });
             } else if (!m.includes("a round trip is in flight")) throw e;
-            else this.submitted--;                   // asked again on the next frame
-            this.viewer.stepCloth(d.id, 1);
+            else this.retime = true;
+            const n = this.viewer.stepCloth(d.id, 1);
+            f.n = n; f.timed = false;
+            if (f.row) f.row[1] = n;
+            if (d.gen === gen) { this.lastStepped = n; this.stepped += n - 1; this.budget += 1 - n; }
             return this.viewer.clothHealth(d.id);
         }).catch((e) => { if (d.gen === gen) throw e; return null; });
-        return { d, gen, n: 1, h, timed: true };
+        return f;
     }
-    // A submitted frame's health: the count, the sewing switch, the report.
-    async finish({ d, gen, n, h, timed }) {
+    // A submitted frame's health: the count, the sewing switch, the report. `n` is read once the
+    // health lands: a timed frame's fallback sets it.
+    async finish(f) {
+        const { d, gen, h } = f;
         const health0 = await h;
+        const { n, timed } = f;
         if (d !== this.drape || d.gen !== gen) return;   // reset or re-shown meanwhile
         this.health = health0;
         this.frames += n;
@@ -456,7 +476,7 @@ export class GpuDrapeHost {
                     d.build(data.text, data.ops);             // drops the old item and cloth
                     this.colour = clothColour(d.nodes);
                     this.frames = 0; this.health = null;
-                    this.submitted = 0; this.stepped = 0; this.samples = []; this.steps = []; this.trace = []; this.afterTimed = false;
+                    this.submitted = 0; this.stepped = 0; this.retime = false; this.lastStepped = 0; this.samples = []; this.steps = []; this.trace = []; this.afterTimed = false;
                     d.map = this.map;
                     d.show(this.colour, this.gia);
                     this.topology();

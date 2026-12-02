@@ -71,7 +71,14 @@ class FakeView {
     showCloth(h, opts) { const id = this.next++; this.shown.set(id, h); this.log("showCloth", h, opts); return id; }
     remove(id) { this.log("remove", id); this.shown.delete(id); }
     // `hold` > 0: that many submits held back (a weld's round trip in flight), as the View does
-    stepCloth(id, n) { this.log("stepCloth", id, n); if (!this.shown.has(id)) throw new Error(`stepCloth: item ${id} is no cloth`); if (this.hold > 0) { this.hold--; return 0; } return n; }
+    stepCloth(id, n) { this.log("stepCloth", id, n); if (!this.shown.has(id)) throw new Error(`stepCloth: item ${id} is no cloth`); if (this.hold > 0) { this.hold--; return 0; } this.stepped = (this.stepped ?? 0) + n; return n; }
+    // a timed frame: refused while a round trip is in flight, as the View refuses it
+    stepClothTimed(id) {
+        this.log("stepClothTimed", id);
+        if (this.hold > 0) return Promise.reject(new Error("stepClothTimed: a round trip is in flight; step on and ask again"));
+        this.stepped = (this.stepped ?? 0) + 1;
+        return Promise.resolve({ frameMs: 9, groups: [] });
+    }
     async clothHealth(id) { this.log("clothHealth", id); await new Promise((r) => setTimeout(r, 2)); return { ...this.health }; }
     async clothPositions(id) {
         this.log("clothPositions", id);
@@ -209,6 +216,21 @@ assert.equal(of("frame").length, frozen, "no frames while paused");
     assert.equal(view.hold, 0, "the held submits were made");
     assert.equal(host.frames - f0, 6, "two frames stepped, not two submits");
     assert.equal(of("frame").length - n1, 2, "two frames reported");
+    // the timing mode: a timed frame refused by a round trip steps plain and counts what that
+    // stepped (none while the trip is in flight); it is asked again once a submit steps, not on
+    // every held submit (each would drain the queue)
+    const f2 = host.frames, n2 = of("frame").length, v2 = view.stepped ?? 0, t2 = view.named("stepClothTimed").length, s2 = host.samples.length;
+    host.timing = true; host.submitted = 30;
+    view.hold = 3;
+    await host.postMessage({ kind: "run", frames: 3 });
+    await until("the timed step's stop", () => !host.running && !host.looping);
+    assert.equal(view.hold, 0, "the held submits were made");
+    assert.equal(view.stepped - v2, 3, "three frames stepped by the View");
+    assert.equal(host.frames - f2, 3, "three frames counted: the refused timed frame stepped none");
+    assert.equal(of("frame").length - n2, 3, "three frames reported");
+    assert.equal(view.named("stepClothTimed").length - t2, 2, "asked once in the trip, then once it landed");
+    assert.equal(host.samples.length - s2, 1, "one sample");
+    host.timing = false;
     frozen = of("frame").length;
 }
 
