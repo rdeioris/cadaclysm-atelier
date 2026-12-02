@@ -44,6 +44,8 @@
 //     ATELIER_SOFTWARE=1 ...                             # no GPU: SwiftShader WebGL2, the CPU cloth
 //     ATELIER_FPS=1 ...                                  # also the drape's rate over frames 60..180
 //                                                        # (with ATELIER_SHOT: the picture at frame 180)
+//     ATELIER_FPS_GATE=16.7 ATELIER_SEW_GATE=16.7 ...    # fail above these medians (ms/frame): draped 60..180,
+//                                                        # sewing 0..60 (ATELIER_GPU_TIMING=1: untimed frames, a sewing trace)
 //     ATELIER_MATERIALS=1 ...                            # only the V2 block (materials), on the sample: the fabric
 //                                                        # to denim, a chest print (a PNG made here), Simulate, the
 //                                                        # cloth's textures in, drape ATELIER_DRAPE_FRAMES
@@ -67,6 +69,26 @@ import { Atelier } from "../kernel.js";
 import * as mm from "../model.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+// The timing mode's sewing trace (gpu-drape.js `traced`): where the wall time of frames 0..60
+// goes. A submit's span runs to the next submit's start. Rows: [frame, n (0 held, -1 timed),
+// start, stepCloth ms, health ms, roundTrips, welds, weldCandidates].
+function sewTrace(trace) {
+    const rows = trace.filter((r) => r.length >= 8);
+    if (rows.length < 2) return;
+    const med = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; };
+    const sum = (a) => a.reduce((x, y) => x + y, 0);
+    const span = (i) => rows[i + 1][2] - rows[i][2];
+    const idx = [...rows.keys()].slice(0, -1);
+    const landed = idx.filter((i) => i > 0 && rows[i][5] > rows[i - 1][5]);
+    const held = idx.filter((i) => rows[i][1] === 0), stepped = idx.filter((i) => rows[i][1] > 0), timed = idx.filter((i) => rows[i][1] < 0);
+    const wall = rows.at(-1)[2] - rows[0][2];
+    console.log(`sew trace: ${rows.length} submits over ${wall.toFixed(1)} ms; stepped ${stepped.length} (${sum(stepped.map(span)).toFixed(1)} ms, median span ${med(stepped.map(span)).toFixed(2)}), ` +
+        `held ${held.length} (${sum(held.map(span)).toFixed(1)} ms), timed ${timed.length} (${sum(timed.map(span)).toFixed(1)} ms); ` +
+        `round trips landed ${landed.length} (stepCloth ${sum(landed.map((i) => rows[i][3])).toFixed(1)} ms, max ${Math.max(0, ...landed.map((i) => rows[i][3])).toFixed(2)}), ` +
+        `welds ${rows.at(-1)[6] - rows[0][6]}; stepCloth median ${med(rows.map((r) => r[3])).toFixed(2)} ms, health median ${med(rows.map((r) => r[4])).toFixed(2)} ms`);
+    console.log(`sew trace rows: ${JSON.stringify(rows)}`);
+}
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
 const option = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
@@ -1694,7 +1716,7 @@ ${remeshLog.slice(-200).join("\n")}
                 console.log(`fps: ${fps.toFixed(1)} (${(1000 / fps).toFixed(1)} ms/frame), sew ${sew.toFixed(1)}, engine ${engine}, vertices ${vertices}`);
                 console.log(`fps meter: ${meter}; ${await health()}`);
                 // the frames' own ms (the timed frames and the ones after them left out) when timing is on
-                let gateMs = 1000 / fps;
+                let gateMs = 1000 / fps, sewMs = 1000 / sew;
                 if (process.env.ATELIER_GPU_TIMING) {
                     const timing = JSON.parse((await evaluate(`document.body.dataset.gpuTiming ?? ""`)) || "null");
                     const table = timingTable(timing?.samples);
@@ -1703,6 +1725,16 @@ ${remeshLog.slice(-200).join("\n")}
                     for (const r of table.rows) console.log(`  ${r.name.padEnd(12)} ${r.ms.toFixed(2).padStart(7)} ms  ${(100 * r.share).toFixed(1).padStart(5)} %`);
                     const ms = timing.steps.filter(([fr]) => fr > 60 && fr <= 180).map(([, m]) => m).sort((a, b) => a - b);
                     if (ms.length) { gateMs = ms[ms.length >> 1]; console.log(`median ms/frame, ${ms.length} untimed frames in 60..180: ${gateMs.toFixed(2)}`); }
+                    const sms = timing.steps.filter(([fr]) => fr > 0 && fr <= 60).map(([, m]) => m).sort((a, b) => a - b);
+                    if (sms.length) { sewMs = sms[sms.length >> 1]; console.log(`median ms/frame, ${sms.length} untimed frames in 0..60 (sewing): ${sewMs.toFixed(2)}; mean over 0..60 ${(1000 / sew).toFixed(2)}`); }
+                    for (const s of timing.samples.filter((x) => x.frame <= 60))
+                        console.log(`sewing timed frame ${s.frame}: ${s.frameMs.toFixed(2)} ms (${s.groups.map((g) => `${g.name} ${g.ms.toFixed(2)}`).join(", ")})`);
+                    if (timing.trace?.length) sewTrace(timing.trace);
+                }
+                if (process.env.ATELIER_SEW_GATE) {
+                    const limit = Number(process.env.ATELIER_SEW_GATE);
+                    if (!(sewMs <= limit)) { console.log(`not ok: sewing median ${sewMs.toFixed(2)} ms/frame is above the gate ${limit} ms`); process.exitCode = 1; throw new Error(`sewing gate: ${sewMs.toFixed(2)} ms > ${limit} ms`); }
+                    ok(`sewing gate: median ${sewMs.toFixed(2)} ms/frame <= ${limit} ms`);
                 }
                 if (process.env.ATELIER_FPS_GATE) {
                     const limit = Number(process.env.ATELIER_FPS_GATE);

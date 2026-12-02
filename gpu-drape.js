@@ -189,6 +189,7 @@ export class GpuDrape extends Drape {
 
 // ATELIER_DEBUG_REMESH: one console line per re-mesh hand-off event (the grain flake, S4 §4).
 const TIMED_EVERY = 30;   // ?gpuTiming=1: one frame in this many is timed
+const TRACE_FRAMES = 60;  // ?gpuTiming=1: the sewing frames traced submit by submit
 const dbg = (...a) => { if (globalThis.ATELIER_DEBUG_REMESH) console.log("[remesh]", performance.now().toFixed(0), ...a); };
 export class GpuDrapeHost {
     // `viewer` the View, `k` the kernel module it was loaded with.
@@ -210,7 +211,8 @@ export class GpuDrapeHost {
         this.samples = [];            // the timed frames' { frameMs, groups }
         this.steps = [];              // [frame, ms] of the untimed frames (a timed frame and its successor left out)
         this.afterTimed = false;
-        this.counts = [0, 0];         // vertices, triangles
+        this.trace = [];              // the sewing trace (traced)
+        this.counts = [0, 0];        // vertices, triangles
         this.health = null;           // the last clothHealth answer
         this.pinPoints = new Float32Array(0);
         this.colour = "#cccccc";
@@ -277,7 +279,7 @@ export class GpuDrapeHost {
     }
     frame(health, ms) {
         const d = this.drape;
-        const timing = this.timing || this.samples.length ? { samples: this.samples, steps: this.steps } : undefined;
+        const timing = this.timing || this.samples.length ? { samples: this.samples, steps: this.steps, trace: this.trace } : undefined;
         this.send({ kind: "frame", positions: null, pins: this.pinPoints, status: this.status(), phase: d.phase, health, ms, running: this.running, stale: d.stale, timing });
     }
     state(extra = {}) { this.send({ kind: "state", running: this.running, live: !!this.drape?.live, stale: this.drape?.stale ?? null, ...extra }); }
@@ -365,18 +367,34 @@ export class GpuDrapeHost {
         const d = this.drape, gen = d.gen;
         const timed = this.timedDue();
         this.submitted++;
-        if (timed) return this.submitTimed(d, gen);
+        if (timed) {
+            const t = performance.now(), f = this.submitTimed(d, gen);
+            if (this.frames <= TRACE_FRAMES) f.h = this.traced(f.h, t, t, -1);   // -1: the timed frame
+            return f;
+        }
+        const t0 = this.timing ? performance.now() : 0;
         const n = this.viewer.stepCloth(d.id, 1);
+        const t1 = this.timing ? performance.now() : 0;
         // a removed item's readback may fail: not an error once the item is gone
-        const h = this.viewer.clothHealth(d.id).catch((e) => { if (d.gen === gen) throw e; return null; });
+        let h = this.viewer.clothHealth(d.id).catch((e) => { if (d.gen === gen) throw e; return null; });
+        if (this.timing && this.frames <= TRACE_FRAMES) h = this.traced(h, t0, t1, n);
         return { d, gen, n, h };
+    }
+    // The timing mode's sewing trace (frames 0..TRACE_FRAMES): one row a submit, [frame (as
+    // counted when submitted), frames stepped (0: held back by a round trip), submit start,
+    // stepCloth's own ms (a landing round trip's CPU weld and resync run inside it), health
+    // resolved (ms after the submit start), roundTrips, welds, weldCandidates].
+    traced(h, t0, t1, n) {
+        const row = [this.frames, n, +t0.toFixed(2), +(t1 - t0).toFixed(2)];
+        this.trace.push(row);
+        return h.then((x) => { row.push(+(performance.now() - t0).toFixed(2), x?.roundTrips ?? -1, x?.welds ?? -1, x?.weldCandidates ?? -1); return x; });
     }
     // A timed frame: the frame steps as an untimed one (the next stepCloth draws its vertices), its
     // groups kept as a sample. "no timestamps" ends the timing, once; a round trip in flight is
     // not an error: this frame steps plain and the timed one is asked again on a later frame.
     submitTimed(d, gen) {
         const h = this.viewer.stepClothTimed(d.id).then((t) => {
-            if (d.gen === gen) this.samples.push(t);
+            if (d.gen === gen) this.samples.push({ ...t, frame: this.frames });
             return this.viewer.clothHealth(d.id);
         }, (e) => {
             const m = String(e?.message ?? e);
@@ -427,7 +445,7 @@ export class GpuDrapeHost {
                     d.build(data.text, data.ops);             // drops the old item and cloth
                     this.colour = clothColour(d.nodes);
                     this.frames = 0; this.health = null;
-                    this.submitted = 0; this.samples = []; this.steps = []; this.afterTimed = false;
+                    this.submitted = 0; this.samples = []; this.steps = []; this.trace = []; this.afterTimed = false;
                     d.map = this.map;
                     d.show(this.colour, this.gia);
                     this.topology();
