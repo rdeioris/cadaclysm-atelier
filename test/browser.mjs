@@ -627,7 +627,7 @@ async function check(cdp, base) {
                 await evaluate(`${field("dart_fold")}.click()`);
                 await until("the folded dart's tacks", async () => ((doc = await saveDoc()), (nodeIn(doc, "garment").tacks ?? []).length >= 2), 30000)
                     .catch(async (e) => { throw new Error(`${e.message}: status "${await statusNow()}"`); });
-                if (!front().internal.some((l) => l.kind === "fold" && l.angle === 360)) throw new Error(`no centre fold: ${JSON.stringify(front().internal)}`);
+                if (!front().internal.some((l) => l.kind === "fold" && Math.abs(l.angle - 2 * Math.PI) < 1e-9)) throw new Error(`no centre fold: ${JSON.stringify(front().internal)}`);
                 await noStatusError();
                 ok(`dart: Close (fold) made legs, a centre fold and ${nodeIn(doc, "garment").tacks.length} tacks`);
                 // Rotate…: a hover on the Back's hem previews the dart there, a click moves it
@@ -2274,7 +2274,7 @@ ${remeshLog.slice(-200).join("\n")}
                 await until("the fold line", foldOf, 30000);
                 await until("the fold line selected", () => evaluate(`/Internal line on/.test(document.querySelector("#props h3")?.textContent ?? "")`), 30000);
                 await setField("angle", "90");
-                await until("the fold angle", async () => (await foldOf())?.angle === 90, 30000);
+                await until("the fold angle", async () => Math.abs(((await foldOf())?.angle ?? NaN) - Math.PI / 2) < 1e-9, 30000);
                 await noStatusError();
                 ok("Fold line: drawn across a piece, selected, its angle set to 90");
                 const tacks = async () => (await saveJson()).nodes.filter((n) => n.kind === "garment.tack");
