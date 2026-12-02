@@ -86,6 +86,11 @@ function taskYielder() {
 // weld order), against a stiff constraint (ten times the sewing stiffness closes 0.3 mm of it).
 // Such a cloth gets STALL_WELD times the weld distance, once, until the drape.
 export const STALL_FRAMES = 5, STALL_WELD = 2;
+// The frames between two weld round trips (View.setClothWeldEvery): each one holds the GPU's
+// frames while the state goes to the kernel cloth, is welded and re-uploaded, so the sewing
+// spaces them out; a weld lands up to WELD_EVERY frames later than at once. A stall is then
+// read over STALL_FRAMES + WELD_EVERY frames.
+export const WELD_EVERY = 4;
 // The frames between two read backs of trims drawn by the CPU on a GPU cloth (showClothTrims refused).
 export const TRIM_EVERY = 10;
 
@@ -110,6 +115,8 @@ export class GpuDrape extends Drape {
         const t = this.topology();
         this.id = this.viewer.showCloth(this.h, { colour, colours: vertexColours(this.nodes, t), gia: !!gia, thickness: true, ...lookOptions(this.lookFor?.(t) ?? null) });
         this.shownGia = !!gia;
+        this.weldEvery = 0;
+        if (typeof this.viewer.setClothWeldEvery === "function" && WELD_EVERY > 0) { this.viewer.setClothWeldEvery(this.id, WELD_EVERY); this.weldEvery = WELD_EVERY; }
         if (this.map) this.viewer.setClothMap(this.id, this.map);     // the fit map, kept across a re-show
         this.unstall();
         this.showTrims();
@@ -146,7 +153,7 @@ export class GpuDrape extends Drape {
     nudgeStall(h, frames) {
         if (!this.id || this.phase !== "sewing" || this.weldDistance != null || h?.seamPairs == null || h.weldedPairs == null) return false;
         if (h.weldedPairs !== this.lastWelded) { this.lastWelded = h.weldedPairs; this.weldedAt = frames; return false; }
-        if (h.weldedPairs >= h.seamPairs || frames - this.weldedAt < STALL_FRAMES) return false;
+        if (h.weldedPairs >= h.seamPairs || frames - this.weldedAt < STALL_FRAMES + (this.weldEvery ?? 0)) return false;
         this.weldDistance = this.user[14];
         this.pushOptions();
         return true;
