@@ -338,7 +338,7 @@ function simPost() {
     post({
         kind: "sim", live: sim.live, running, building: sim.building, stale: sim.stale,
         health: sim.health, phase: sim.phase, fps: r.fps, ms: r.ms, pins: sim.pins ? sim.pins.length / 3 : 0, meshGen: sim.meshGen,
-        engine: clothEngine, frame: sim.status ? sim.status[0] : null, stepMs: sim.lastMs, stops: sim.stops, drawn: sim.drawn,
+        engine: clothEngine, frame: sim.status ? sim.status[0] : null, stepMs: sim.lastMs, stops: sim.stops, drawn: sim.drawn, timing: sim.timing,
     });
 }
 
@@ -347,7 +347,7 @@ function removeCloth() {
     sim.meshes = [];
     if (sim.pinsItem) { viewer.remove(sim.pinsItem); sim.pinsItem = 0; }
     removeTrims();
-    sim.positions = null; sim.pins = null; sim.health = null; sim.status = null; sim.lastMs = null;
+    sim.positions = null; sim.pins = null; sim.health = null; sim.timing = null; sim.status = null; sim.lastMs = null;
     sim.mapColours = sim.mapValues = sim.triangles = null;
     sim.topology = null; sim.lookSig = null;
     dragging = null;
@@ -434,6 +434,7 @@ function pushLook() {
 
 function onFrame(f) {
     sim.positions = f.positions ?? sim.positions; sim.pins = f.pins; sim.status = f.status; sim.phase = f.phase;
+    if (f.timing) sim.timing = f.timing;
     if (f.health) { sim.health = f.health; sim.lastMs = f.ms; sim.rate.add(performance.now(), f.ms); }
     if (f.positions) for (const m of sim.meshes) viewer.setMeshPositions(m.item, gather(f.positions, m.verts, m.buf), null);
     if (f.trims) moveTrims(f.trims);
@@ -862,6 +863,7 @@ self.onmessage = async ({ data }) => {
                     clothEngine = "gpu";
                     clothPort = new GpuDrapeHost(viewer, await ready);
                     clothPort.onmessage = onCloth;
+                    clothPort.timing = !!data.gpuTiming;
                     clothPort.lookFor = (t) => looks.now(atelier.nodes(), t);   // the materials, at each show (looks.js)
                 }
                 startedResolve();

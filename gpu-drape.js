@@ -188,6 +188,7 @@ export class GpuDrape extends Drape {
 }
 
 // ATELIER_DEBUG_REMESH: one console line per re-mesh hand-off event (the grain flake, S4 §4).
+const TIMED_EVERY = 30;   // ?gpuTiming=1: one frame in this many is timed
 const dbg = (...a) => { if (globalThis.ATELIER_DEBUG_REMESH) console.log("[remesh]", performance.now().toFixed(0), ...a); };
 export class GpuDrapeHost {
     // `viewer` the View, `k` the kernel module it was loaded with.
@@ -204,6 +205,11 @@ export class GpuDrapeHost {
         this.looping = false;
         this.budget = Infinity;    // frames a film step may still submit
         this.frames = 0;              // frames stepped since the build
+        this.timing = false;          // ?gpuTiming=1: every TIMED_EVERY-th frame is stepped by stepClothTimed
+        this.submitted = 0;           // frames submitted since the build (the timing's clock)
+        this.samples = [];            // the timed frames' { frameMs, groups }
+        this.steps = [];              // [frame, ms] of the untimed frames (a timed frame and its successor left out)
+        this.afterTimed = false;
         this.counts = [0, 0];         // vertices, triangles
         this.health = null;           // the last clothHealth answer
         this.pinPoints = new Float32Array(0);
@@ -271,7 +277,8 @@ export class GpuDrapeHost {
     }
     frame(health, ms) {
         const d = this.drape;
-        this.send({ kind: "frame", positions: null, pins: this.pinPoints, status: this.status(), phase: d.phase, health, ms, running: this.running, stale: d.stale });
+        const timing = this.timing || this.samples.length ? { samples: this.samples, steps: this.steps } : undefined;
+        this.send({ kind: "frame", positions: null, pins: this.pinPoints, status: this.status(), phase: d.phase, health, ms, running: this.running, stale: d.stale, timing });
     }
     state(extra = {}) { this.send({ kind: "state", running: this.running, live: !!this.drape?.live, stale: this.drape?.stale ?? null, ...extra }); }
 
@@ -333,6 +340,8 @@ export class GpuDrapeHost {
                         if (this.running) { this.running = false; this.state(); }   // a pause meanwhile has said so already
                         break;
                     } else {
+                        // a timed frame asks nothing to be in flight: stepClothTimed refuses during a round trip
+                        if (this.timedDue() && inflight) { const f = inflight; inflight = null; await this.finish(f); }
                         const f = this.submit();
                         this.budget -= f.n;                    // frames stepped: a held-back submit steps none
                         const prev = inflight;
@@ -351,15 +360,38 @@ export class GpuDrapeHost {
         } finally { this.looping = false; }
     }
     // One frame submitted, its health asked for (not awaited).
+    timedDue() { return this.timing && this.submitted > 0 && this.submitted % TIMED_EVERY === 0; }
     submit() {
         const d = this.drape, gen = d.gen;
+        const timed = this.timedDue();
+        this.submitted++;
+        if (timed) return this.submitTimed(d, gen);
         const n = this.viewer.stepCloth(d.id, 1);
         // a removed item's readback may fail: not an error once the item is gone
         const h = this.viewer.clothHealth(d.id).catch((e) => { if (d.gen === gen) throw e; return null; });
         return { d, gen, n, h };
     }
+    // A timed frame: the frame steps as an untimed one (the next stepCloth draws its vertices), its
+    // groups kept as a sample. "no timestamps" ends the timing, once; a round trip in flight is
+    // not an error: this frame steps plain and the timed one is asked again on a later frame.
+    submitTimed(d, gen) {
+        const h = this.viewer.stepClothTimed(d.id).then((t) => {
+            if (d.gen === gen) this.samples.push(t);
+            return this.viewer.clothHealth(d.id);
+        }, (e) => {
+            const m = String(e?.message ?? e);
+            if (m === "no timestamps") {
+                this.timing = false;
+                this.state({ reason: "GPU timing is off: this device has no timestamp queries" });
+            } else if (!m.includes("a round trip is in flight")) throw e;
+            else this.submitted--;                   // asked again on the next frame
+            this.viewer.stepCloth(d.id, 1);
+            return this.viewer.clothHealth(d.id);
+        }).catch((e) => { if (d.gen === gen) throw e; return null; });
+        return { d, gen, n: 1, h, timed: true };
+    }
     // A submitted frame's health: the count, the sewing switch, the report.
-    async finish({ d, gen, n, h }) {
+    async finish({ d, gen, n, h, timed }) {
         const health0 = await h;
         if (d !== this.drape || d.gen !== gen) return;   // reset or re-shown meanwhile
         this.health = health0;
@@ -374,6 +406,10 @@ export class GpuDrapeHost {
         const now = performance.now();
         const ms = this.lastDone ? now - this.lastDone : 0;
         this.lastDone = now;
+        if (this.timing) {                               // the speed gate's rate leaves the split frame and the one after it out
+            if (!timed && !this.afterTimed && ms) { this.steps.push([this.frames, ms]); if (this.steps.length > 1000) this.steps.shift(); }
+            this.afterTimed = !!timed;
+        }
         const health = healthOf(this.status(), d.phase);
         if (health.stop) this.running = false;
         this.frame(health, ms);
@@ -391,6 +427,7 @@ export class GpuDrapeHost {
                     d.build(data.text, data.ops);             // drops the old item and cloth
                     this.colour = clothColour(d.nodes);
                     this.frames = 0; this.health = null;
+                    this.submitted = 0; this.samples = []; this.steps = []; this.afterTimed = false;
                     d.map = this.map;
                     d.show(this.colour, this.gia);
                     this.topology();

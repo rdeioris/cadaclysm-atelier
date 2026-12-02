@@ -62,6 +62,7 @@ import { createServer } from "node:net";
 import { zlibSync } from "fflate";
 import { loadKernel } from "./package.mjs";
 import { stlOf } from "./stl.mjs";
+import { timingTable } from "../gputiming.js";
 import { Atelier } from "../kernel.js";
 import * as mm from "../model.js";
 
@@ -429,7 +430,9 @@ async function check(cdp, base) {
             }
             // 1. ready: the new document has one fabric, no patterns, and the avatar
             const clothWanted = (process.env.ATELIER_CLOTH ?? "").toLowerCase();
-            await send("Page.navigate", { url: clothWanted === "cpu" ? `${base}/?cloth=cpu` : `${base}/` });
+            // ATELIER_GPU_TIMING=1: ?gpuTiming=1, the GPU cloth times every 30th frame (gputiming.js)
+            const params = [clothWanted === "cpu" && "cloth=cpu", process.env.ATELIER_GPU_TIMING && "gpuTiming=1"].filter(Boolean);
+            await send("Page.navigate", { url: `${base}/${params.length ? `?${params.join("&")}` : ""}` });
             await until("the worker's ready", () => evaluate(`document.body?.dataset.ready === "1"`), 90000);
             // the cloth engine: CPU when asked, else the GPU whenever the page has a WebGPU adapter
             const engine = await evaluate(`document.getElementById("sim-engine").textContent`);
@@ -1690,6 +1693,22 @@ ${remeshLog.slice(-200).join("\n")}
                 const meter = await evaluate(`document.getElementById("fps").textContent`);
                 console.log(`fps: ${fps.toFixed(1)} (${(1000 / fps).toFixed(1)} ms/frame), sew ${sew.toFixed(1)}, engine ${engine}, vertices ${vertices}`);
                 console.log(`fps meter: ${meter}; ${await health()}`);
+                // the frames' own ms (the timed frames and the ones after them left out) when timing is on
+                let gateMs = 1000 / fps;
+                if (process.env.ATELIER_GPU_TIMING) {
+                    const timing = JSON.parse((await evaluate(`document.body.dataset.gpuTiming ?? ""`)) || "null");
+                    const table = timingTable(timing?.samples);
+                    if (!table.rows.length) throw new Error(`no timing samples reached the page: ${await statusText()}`);
+                    console.log(`gpu timing: ${timing.samples.length} timed frames, median frame ${table.frameMs.toFixed(2)} ms (split)`);
+                    for (const r of table.rows) console.log(`  ${r.name.padEnd(12)} ${r.ms.toFixed(2).padStart(7)} ms  ${(100 * r.share).toFixed(1).padStart(5)} %`);
+                    const ms = timing.steps.filter(([fr]) => fr > 60 && fr <= 180).map(([, m]) => m).sort((a, b) => a - b);
+                    if (ms.length) { gateMs = ms[ms.length >> 1]; console.log(`median ms/frame, ${ms.length} untimed frames in 60..180: ${gateMs.toFixed(2)}`); }
+                }
+                if (process.env.ATELIER_FPS_GATE) {
+                    const limit = Number(process.env.ATELIER_FPS_GATE);
+                    if (!(gateMs <= limit)) { console.log(`not ok: median ${gateMs.toFixed(2)} ms/frame is above the gate ${limit} ms`); process.exitCode = 1; throw new Error(`speed gate: ${gateMs.toFixed(2)} ms > ${limit} ms`); }
+                    ok(`speed gate: median ${gateMs.toFixed(2)} ms/frame <= ${limit} ms`);
+                }
                 await evaluate(`document.getElementById("sim-toggle").click()`);
                 await until("paused", async () => (await simState()) === "paused", 30000);
                 await evaluate(`document.getElementById("sim-reset").click()`);

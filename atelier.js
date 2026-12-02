@@ -68,6 +68,7 @@ const cpuCloth = new URLSearchParams(location.search).get("cloth") === "cpu";
 // ?film=1: hooks for the tutorial video's driver (film.js): Simulate builds the cloth paused and
 // the driver steps it one frame at a time, capturing each.
 const filmMode = new URLSearchParams(location.search).has("film");
+const gpuTiming = new URLSearchParams(location.search).get("gpuTiming") === "1";   // the GPU cloth times every 30th frame (gputiming.js)
 const film = filmMode ? createFilm({
     post: (m) => post(m),
     request: (kind) => request(kind),
@@ -815,7 +816,7 @@ const dprNow = () => devicePixelRatio || 1;
     cv.width = Math.max(1, Math.round(cv.clientWidth * dprNow()));
     cv.height = Math.max(1, Math.round(cv.clientHeight * dprNow()));
     const off = cv.transferControlToOffscreen();
-    post({ kind: "canvas", canvas: off, cpuCloth, film: filmMode, debugRemesh: !!globalThis.ATELIER_DEBUG_REMESH, slowTransformMs: Number(globalThis.ATELIER_SLOW_TRANSFORM_MS) || 0 }, [off]);
+    post({ kind: "canvas", canvas: off, cpuCloth, film: filmMode, gpuTiming, debugRemesh: !!globalThis.ATELIER_DEBUG_REMESH, slowTransformMs: Number(globalThis.ATELIER_SLOW_TRANSFORM_MS) || 0 }, [off]);
 }
 // The two windows' rects from the strips over them (layout.js), sent to the worker's View.
 function postRects() {
@@ -1178,6 +1179,7 @@ function onSim(m) {
     document.body.dataset.sim = m.running ? "running" : m.live ? "paused" : "off";
     if (globalThis.ATELIER_DEBUG_REMESH && document.body.dataset.meshGen !== String(m.meshGen)) console.log("[remesh]", performance.now().toFixed(0), "page dataset.meshGen =", m.meshGen, "(was", document.body.dataset.meshGen + ")");
     document.body.dataset.meshGen = String(m.meshGen);
+    if (m.timing) document.body.dataset.gpuTiming = JSON.stringify(m.timing);
     film?.onSim(m, (text) => { $("fps").textContent = text; });
 }
 
