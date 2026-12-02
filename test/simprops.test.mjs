@@ -249,4 +249,13 @@ const one = (ops) => { assert.equal(ops.length, 1); return ops[0].fields; };
     // the fabric's other numbers still rebuild
     assert.equal(after([{ op: "set", id: "f_cotton_jersey", fields: { density: 999 } }]).kind, "stale");
 }
+{
+    // the View's snap angles are radians; the dataset hook and the 45 step stay degrees
+    const { lockDegrees, stepRadians } = await import("../angles.js");
+    assert.equal(lockDegrees(Math.PI / 4), 45);
+    assert.equal(lockDegrees(Math.fround(Math.PI / 4)), 45);
+    assert.equal(lockDegrees(0), 0);
+    assert.equal(lockDegrees(2 * Math.PI), 0, "a whole turn reads 0");
+    assert.equal(stepRadians(45), Math.PI / 4);
+}
 console.log("simprops: ok");

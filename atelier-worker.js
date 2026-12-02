@@ -17,6 +17,7 @@ import { drawFrame, frame12, showSeams, isSelected, ItemMap, fabricColours, ACCE
 import { reslotOps } from "./reslot.js";
 import { GIZMO_LAYER, GIZMO_COLOURS, GIZMO_HOVER, PARTS, gizmoPivot, gizmoSize, gizmoShapes, gizmoDrag, gizmoOps, ringHandle, RING } from "./gizmo.js";
 import { setPattern } from "./model.js";
+import { stepRadians } from "./angles.js";
 import { splitByPattern, gather, nearestVertex, dragBasis, dragTarget, avatarMesh, healthOf, RateMeter } from "./drape.js";
 import { specs2d, Items2d, Overlay2d, LAYER_2D } from "./scene2d.js";
 import { unionBounds, boxPiece, mmPerPx } from "./view2d.js";
@@ -1059,7 +1060,7 @@ self.onmessage = async ({ data }) => {
                 viewer.setSnap(snapping.on ? { kinds: snapping.grid ? [...SNAP_KINDS, "grid"] : SNAP_KINDS, marker: true } : null);
                 if (!snapping.on) viewer.clearSnap();
                 break;
-            case "snapBase": viewer.setSnapBase(data.point ? [data.point[0], data.point[1], 0] : null, 45); break;
+            case "snapBase": viewer.setSnapBase(data.point ? [data.point[0], data.point[1], 0] : null, stepRadians(45)); break;
             // the pointer left the 2D window: no piece is hovered (after the events before it)
             case "leave2d": pointers2d.after(() => { if (hover2d !== null) { hover2d = null; refresh2d(); } }); break;
             // the ellipse being dragged is the kernel's, as Béziers

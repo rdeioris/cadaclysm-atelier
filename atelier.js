@@ -7,6 +7,7 @@
 import { listen } from "./pkg/view.js";
 import { viewportRects, viewportAt } from "./layout.js";
 import * as model from "./model.js";
+import { lockDegrees } from "./angles.js";
 import { PRESETS, presetParams, presetNote } from "./fabrics.js";
 import { makeTool, SNAPPING, typedPoint, typedValues, readout, pointMenuOp, NOTCH_DEFAULT } from "./tools.js";
 import { isCurvePoint } from "./view2d.js";
@@ -1142,7 +1143,7 @@ function at2dAnswer(m) {
     if (m.phase === "move" || m.phase === "hover") { moveBusy = false; queueMicrotask(flushMove); }
     document.body.dataset.hit = m.hit?.kind ?? "";
     document.body.dataset.snap = m.snap?.kind ?? "";
-    document.body.dataset.snapAngle = m.snap?.lockedAngle == null ? "" : String(Math.round(m.snap.lockedAngle));
+    document.body.dataset.snapAngle = m.snap?.lockedAngle == null ? "" : String(lockDegrees(m.snap.lockedAngle));
     if (m.phase === "context") { pointMenu(m.hit, xy); return; }
     // no point (the window hidden since, or the worker failed): a release still ends the
     // gesture, at the last point answered, so no preview is left open
