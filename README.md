@@ -141,10 +141,12 @@ The tools, with their keys where they have one:
   back** returns the half, with its own internal lines and notches (seams on the mirrored side
   are dropped, and the status names them); **Unlink** keeps the whole as an ordinary piece.
 
-**Slots**: Front, Back, the sides and arms; Hood left / Hood right beside the head of a form
+**Slots**: Front, Back, the sides and arms; **Top**, lying face up 60 mm over the form (over
+its head, when it has one) for a piece that drapes from above (a yoke, a cape, a hat's crown);
+Hood left / Hood right beside the head of a form
 that has one; **On <piece>** puts a piece on another (its frame and wrap, 8 mm out a layer).
 **Arrange** puts each unplaced piece in the next free named slot (the hood slots last); it
-never puts a piece on another one: that is the Slot select's pick.
+never picks Top, nor puts a piece on another one: those are the Slot select's picks.
 A placed piece stays on its slot: a 2D edit, move or transform of it re-places it in the same
 undo step (a 2D move re-centres it there; it does not move it in 3D), and the pieces on it
 follow. A new avatar re-places every placed piece, one undo step ("re-arrange on the form").
@@ -212,6 +214,8 @@ half); DXF export writes the current size only.
 **Simulate** in the 3D strip meshes the garment and runs the kernel's cloth solver on it: the
 shirt sews with gravity off until every seam is closed (or 60 frames), then drapes onto the
 avatar. **Pause** stops it, **Reset** drops the cloth and brings the flat pieces back.
+The grid is a solid floor: cloth that slides off the avatar, or a piece left unplaced, comes to
+rest on it (a 4 m square at y = 0, lowered to the avatar's lowest point if that is below it).
 
 - **Engine**: on a WebGPU browser the cloth steps on the View's GPU (`gpu-drape.js`, in the View's
   worker), at about 28 frames a second for the sample T-shirt in Chrome on an RTX 3070 (2 on the

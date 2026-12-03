@@ -283,3 +283,53 @@ console.log("ok - arrange: landmarks, hood slots, arm wrap, on a piece");
     assert.deepEqual([...cache.byId.keys()], ["p6"]);
 }
 console.log("ok - arrange: wrapped pieces drawn round the arm");
+
+// ---- the Top slot and the floor ----
+{
+    const { topFrame, withFloor, FLOOR_HALF } = await import("../arrange.js");
+    const pb = [0, 0, 300, 200];
+    const t = topFrame(avatar, null, pb);
+    const n = [t.x[1] * t.y[2] - t.x[2] * t.y[1], t.x[2] * t.y[0] - t.x[0] * t.y[2], t.x[0] * t.y[1] - t.x[1] * t.y[0]];
+    assert.deepEqual(n.map((v) => v + 0), [0, 1, 0], "the Top slot's piece faces up");
+    const centre = [0, 1, 2].map((i) => t.origin[i] + 150 * t.x[i] + 100 * t.y[i]);
+    assert.ok(centre[1] > avatar[4], "the Top slot stands over the form");
+    assert.deepEqual([centre[0], centre[2]], [0, 0], "centred over the form");
+    const head = { centre: [5, 1630, 4], half: [75, 112.5, 95], top: 1745 };
+    const th = topFrame([-200, 0, -150, 200, 1531, 150], { head }, pb);
+    const ch = [0, 1, 2].map((i) => th.origin[i] + 150 * th.x[i] + 100 * th.y[i]);
+    assert.ok(ch[1] > head.top && Math.abs(ch[0] - 5) < 1e-9 && Math.abs(ch[2] - 4) < 1e-9, "over the head on a form with one");
+    const fs = slotFields({ id: "p" }, "top", avatar, pb, {});
+    assert.equal(fs.meta.atelier.slot, "top");
+    assert.deepEqual(fs.frame, t);
+
+    // the floor slab: closed, its faces outward, its top at y = 0 under a form standing on it
+    const tri = { positions: [0, 10, 0, 1, 10, 0, 0, 11, 0], indices: [0, 1, 2] };
+    const f = withFloor(tri);
+    assert.equal(f.positions.length, 9 + 24);
+    assert.equal(f.indices.length, 3 + 36);
+    assert.deepEqual(f.indices.slice(0, 3), [0, 1, 2], "the avatar's own triangles come first, as they were");
+    const P = (i) => f.positions.slice(3 * i, 3 * i + 3);
+    const ys = [...Array(8).keys()].map((c) => P(3 + c)[1]);
+    assert.equal(Math.max(...ys), 0, "the floor's top is the grid's plane");
+    const mid = [0, -50, 0];
+    const edges = new Map();
+    for (let k = 3; k < f.indices.length; k += 3) {
+        const [a, b, c] = [P(f.indices[k]), P(f.indices[k + 1]), P(f.indices[k + 2])];
+        const u = b.map((v, i) => v - a[i]), w = c.map((v, i) => v - a[i]);
+        const nn = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+        const g = [0, 1, 2].map((i) => (a[i] + b[i] + c[i]) / 3 - mid[i]);
+        assert.ok(nn[0] * g[0] + nn[1] * g[1] + nn[2] * g[2] > 0, `floor triangle ${k / 3 - 1} faces outward`);
+        const t3 = f.indices.slice(k, k + 3);
+        for (let e = 0; e < 3; e++) { const key = `${t3[e]},${t3[(e + 1) % 3]}`; edges.set(key, (edges.get(key) ?? 0) + 1); }
+    }
+    for (const [key, count] of edges) {
+        const [i, j] = key.split(",");
+        assert.ok(count === 1 && edges.get(`${j},${i}`) === 1, `the slab is closed and consistently wound at edge ${key}`);
+    }
+    assert.ok(P(3).every((v, i) => i === 1 || Math.abs(v) === FLOOR_HALF));
+    // a form whose stand goes below the grid: the floor drops to its lowest point
+    assert.equal(Math.max(...[...Array(8).keys()].map((c) => withFloor({ positions: [0, -30, 0, 1, 5, 0, 0, 5, 1], indices: [0, 1, 2] }).positions[3 * (3 + c) + 1])), -30);
+    // no avatar: the floor alone
+    assert.equal(withFloor(null).indices.length, 36);
+}
+console.log("arrange: the Top slot and the floor ok");

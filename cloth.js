@@ -5,13 +5,14 @@ import { garmentChange, sewingDone, healthOf, frameOps, frozenChanges, optionsCh
 import { outlineStarts } from "./materials.js";
 import { TemplateCache } from "./trimgeo.js";
 import { lookKey, isMetal } from "./trims.js";
+import { withFloor } from "./arrange.js";
 
 const TRIM_ACC = 1e-6;     // garment_trim_instances' accuracy (kernel.js ACC)
 
 const batch = (ops) => JSON.stringify({ op: "batch", ops });
 
 export class Drape {
-    // `avatar`: { positions (xyz, mm), indices } or null (no collider).
+    // `avatar`: { positions (xyz, mm), indices } or null (the floor alone).
     constructor(k, avatar = null) {
         this.k = k;
         this.f = (n) => k[`cadaclysm_blacksmith_${n}`];
@@ -78,8 +79,8 @@ export class Drape {
         opts[4] = opts[5] = opts[6] = 0;
         let h;
         try {
-            const a = this.avatar;
-            h = this.f("cloth_new")(doc.g, a ? Float64Array.from(a.positions) : new Float64Array(0), a ? Uint32Array.from(a.indices) : new Uint32Array(0), opts);
+            const a = withFloor(this.avatar);    // the avatar and the floor under it (arrange.js)
+            h = this.f("cloth_new")(doc.g, Float64Array.from(a.positions), Uint32Array.from(a.indices), opts);
         } catch (e) { this.f("garment_free")(doc.g); this.f("document_free")(doc.d); throw e; }
         this.freeCloth();
         this.swap(doc);
